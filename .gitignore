@@ -1,0 +1,41 @@
+# Dependencias y compilados
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Configuración local y secretos (nunca se suben)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*secret*
+!apps/api/src/ai/secrets.ts
+credentials*.json
+.omnicontact/
+ai-secrets/
+audit-keys/
+audit-evidence*/
+
+# Respaldos y volcados de base de datos
+*.dump
+*.backup
+*.bak
+omnicontact-backups/
+
+# Documentación interna (no pública)
+docs/remediation/
+docs/AUDITORIA_*.md
+docs/runbooks/
+.agents/
+.claude/
+
+# Registros y archivos del sistema
+*.log
+.DS_Store
+.vscode/
+.idea/

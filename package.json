@@ -1,0 +1,19 @@
+{
+  "name": "omnicontact-platform",
+  "version": "2.0.0",
+  "private": true,
+  "description": "OmniContact AI Contact Center — Full-Stack Monorepo (PostgreSQL 18 + NestJS + React 19)",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build:api": "npm --workspace=apps/api run build",
+    "build:web": "npm --workspace=apps/web run build",
+    "build": "npm run build:api && npm run build:web",
+    "test:api": "npm --workspace=apps/api run test",
+    "test:web": "npm --workspace=apps/web run test",
+    "test": "npm run test:api && npm run test:web"
+  }
+}

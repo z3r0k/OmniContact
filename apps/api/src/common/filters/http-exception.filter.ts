@@ -1,0 +1,137 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import { Request, Response } from 'express';
+
+/** Códigos SQLSTATE cuyo mensaje es una regla de negocio redactada por nosotros y puede mostrarse al usuario. */
+const BUSINESS_SQLSTATES = new Set(['42501', '22023', '55000', 'P0001']);
+
+interface PgError {
+  code?: string;
+  message?: string;
+  detail?: string;
+  constraint?: string;
+}
+
+/**
+ * Filtro global RFC 9457 (Problem Details) que traduce excepciones HTTP y
+ * códigos de error de reglas de negocio PostgreSQL (RLS, SoD, máquina de
+ * estados, guardrail IA, Legal Hold) a respuestas estructuradas y seguras.
+ */
+@Catch()
+export class GlobalExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger('GlobalExceptionFilter');
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<Request & { correlationId?: string }>();
+    const correlationId = req.correlationId ?? (req.headers['x-correlation-id'] as string) ?? 'n/a';
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const payload = exception.getResponse();
+      const detail =
+        typeof payload === 'string'
+          ? payload
+          : (payload as { message?: string | string[] }).message ?? exception.message;
+      // Código estable para que el cliente distinga casos (p. ej. MFA_REQUIRED, MFA_LOCKED)
+      const code =
+        typeof payload === 'object' && payload !== null && typeof (payload as { code?: unknown }).code === 'string'
+          ? (payload as { code: string }).code
+          : undefined;
+      // Extensiones RFC 9457 explícitas (p. ej. identificador del rechazo de un archivo); nunca datos internos
+      const extensions =
+        typeof payload === 'object' && payload !== null && typeof (payload as { extensions?: unknown }).extensions === 'object'
+          ? (payload as { extensions: Record<string, unknown> }).extensions
+          : undefined;
+
+      res.status(status).json({
+        type: `https://omnicontact.dev/errors/http-${status}`,
+        title: exception.name,
+        status,
+        ...(code ? { code } : {}),
+        ...(extensions ? { extensions } : {}),
+        detail: Array.isArray(detail) ? detail.join('; ') : detail,
+        instance: req.url,
+        correlationId,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const pgErr = exception as PgError;
+    if (pgErr?.code) {
+      const mapped = this.mapPgError(pgErr);
+      res.status(mapped.status).json({
+        type: `https://omnicontact.dev/errors/pg-${pgErr.code}`,
+        title: mapped.title,
+        status: mapped.status,
+        code: pgErr.code,
+        // Solo se exponen mensajes de reglas de negocio; los errores técnicos se registran sin filtrarse al cliente.
+        detail: BUSINESS_SQLSTATES.has(pgErr.code)
+          ? (pgErr.message ?? 'Regla de negocio incumplida')
+          : this.safeDbDetail(pgErr, correlationId),
+        instance: req.url,
+        correlationId,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    this.logger.error(
+      `[${correlationId}] ${exception instanceof Error ? exception.stack ?? exception.message : String(exception)}`,
+    );
+    const message = 'Ocurrió un error interno. Comparte el código de correlación con soporte.';
+    res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+      type: 'https://omnicontact.dev/errors/internal-error',
+      title: 'InternalServerError',
+      status: HttpStatus.INTERNAL_SERVER_ERROR,
+      detail: message,
+      instance: req.url,
+      correlationId,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  private safeDbDetail(err: PgError, correlationId: string): string {
+    this.logger.warn(`[${correlationId}] Error de BD ${err.code}: ${err.message}`);
+    switch (err.code) {
+      case '23505':
+        return 'El registro ya existe (dato duplicado).';
+      case '23503':
+        return 'El registro hace referencia a un elemento inexistente o de otra organización.';
+      case '23514':
+        return 'Los datos enviados no cumplen las reglas de validación.';
+      case '22P02':
+        return 'Formato de dato inválido (revisa identificadores y valores).';
+      default:
+        return 'No fue posible completar la operación en la base de datos.';
+    }
+  }
+
+  private mapPgError(err: PgError): { status: number; title: string } {
+    switch (err.code) {
+      case '42501':
+        return { status: HttpStatus.FORBIDDEN, title: 'PolicyOrPrivilegeViolation' };
+      case '22023':
+      case '22P02':
+      case '22004':
+        return { status: HttpStatus.UNPROCESSABLE_ENTITY, title: 'BusinessValidationError' };
+      case '55000':
+      case 'P0001':
+      case '23505':
+        return { status: HttpStatus.CONFLICT, title: 'BusinessRuleConflict' };
+      case '23503':
+      case '23514':
+        return { status: HttpStatus.BAD_REQUEST, title: 'DataIntegrityError' };
+      default:
+        return { status: HttpStatus.INTERNAL_SERVER_ERROR, title: 'DatabaseError' };
+    }
+  }
+}

@@ -1,0 +1,133 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    container_name: omnicontact-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omnicontact}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD en .env}
+      TZ: UTC
+      OMNICONTACT_MIGRATOR_PASSWORD: ${OMNICONTACT_MIGRATOR_PASSWORD:?defina OMNICONTACT_MIGRATOR_PASSWORD en .env}
+      OMNICONTACT_APP_PASSWORD: ${OMNICONTACT_APP_PASSWORD:?defina OMNICONTACT_APP_PASSWORD en .env}
+      OMNICONTACT_WORKER_PASSWORD: ${OMNICONTACT_WORKER_PASSWORD:?defina OMNICONTACT_WORKER_PASSWORD en .env}
+      OMNICONTACT_ANALYTICS_PASSWORD: ${OMNICONTACT_ANALYTICS_PASSWORD:?defina OMNICONTACT_ANALYTICS_PASSWORD en .env}
+      OMNICONTACT_AUDITOR_PASSWORD: ${OMNICONTACT_AUDITOR_PASSWORD:?defina OMNICONTACT_AUDITOR_PASSWORD en .env}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements"
+      - "-c"
+      - "timezone=UTC"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "work_mem=8MB"
+      - "-c"
+      - "maintenance_work_mem=128MB"
+      - "-c"
+      - "log_min_duration_statement=500"
+    volumes:
+      - omnicontact_pgdata:/var/lib/postgresql
+      - ./database/omnicontact_full_database.sql:/docker-entrypoint-initdb.d/01_omnicontact_full_database.sql:ro
+      - ./database/dev/02_create_dev_login_users.sh:/docker-entrypoint-initdb.d/02_create_dev_login_users.sh:ro
+      # Datos sintéticos de desarrollo (NO usar en producción)
+      - ./database/dev/03_seed_test_dataset.sql:/docker-entrypoint-initdb.d/03_seed_test_dataset.sql:ro
+      - ./database/dev/05_seed_realistic_dataset.sql:/docker-entrypoint-initdb.d/04_seed_realistic_dataset.sql:ro
+      - ./database/dev/06_add_local_password_auth.sql:/docker-entrypoint-initdb.d/05_add_local_password_auth.sql:ro
+      - ./database/dev/07_seed_role_assignments.sql:/docker-entrypoint-initdb.d/05b_seed_role_assignments.sql:ro
+      # Endurecimiento de seguridad (auditoría 2026-11-28)
+      - ./database/scripts/20_security_hardening_audit_fixes.sql:/docker-entrypoint-initdb.d/06_security_hardening_audit_fixes.sql:ro
+      # Fase 1 de remediación: MFA, break-glass y endurecimiento de sesiones
+      - ./database/scripts/21_mfa_breakglass_session_hardening.sql:/docker-entrypoint-initdb.d/07_mfa_breakglass_session_hardening.sql:ro
+      # Cierre Fase 1: roles SECURITY_OFFICER/AUDITOR, rol único y retención fuera de TENANT_ADMIN
+      - ./database/scripts/22_single_role_security_roles.sql:/docker-entrypoint-initdb.d/08_single_role_security_roles.sql:ro
+      # Cuentas demo de Seguridad y Auditoría (requiere el script 22; NO usar en producción)
+      - ./database/dev/08_seed_security_users.sql:/docker-entrypoint-initdb.d/09_seed_security_users.sql:ro
+      # Cierre Fase 1: SECURITY_OFFICER puede restablecer MFA (permiso iam.mfa.reset)
+      - ./database/scripts/23_security_officer_mfa_reset.sql:/docker-entrypoint-initdb.d/10_security_officer_mfa_reset.sql:ro
+      # Fase 2: mensajería confiable (Outbox publicable, Inbox, DLQ, notificaciones internas)
+      - ./database/scripts/24_messaging_outbox_inbox_dlq.sql:/docker-entrypoint-initdb.d/11_messaging_outbox_inbox_dlq.sql:ro
+      # Fase 2 (R-6): productores SQL heredados de la Outbox con contrato y sin texto libre
+      - ./database/scripts/25_legacy_outbox_producers.sql:/docker-entrypoint-initdb.d/12_legacy_outbox_producers.sql:ro
+      # Fase 3: auditoría verificable (hash v2, checkpoints firmados, evidencias, retención y legal hold)
+      - ./database/scripts/26_audit_signed_checkpoints_worm.sql:/docker-entrypoint-initdb.d/13_audit_signed_checkpoints_worm.sql:ro
+      # Fase 4: calendarios hábiles, SLA versionado, alertas y evidencia de respuesta PQRS
+      - ./database/scripts/27_pqrs_sla_business_calendars.sql:/docker-entrypoint-initdb.d/14_pqrs_sla_business_calendars.sql:ro
+      # Fase 4 (solo desarrollo): calendario y política SLA SINTÉTICOS, sin festivos ni valor legal
+      - ./database/dev/09_seed_synthetic_sla_calendars.sql:/docker-entrypoint-initdb.d/15_seed_synthetic_sla_calendars.sql:ro
+      # Fase 5: QA automática, cobertura con excepciones, calibración y apelaciones
+      - ./database/scripts/28_qa_automatic_evaluation.sql:/docker-entrypoint-initdb.d/16_qa_automatic_evaluation.sql:ro
+      # Fase 5 (solo desarrollo): scorecard SINTÉTICO en borrador (no publicable)
+      - ./database/dev/10_seed_synthetic_qa_scorecard.sql:/docker-entrypoint-initdb.d/17_seed_synthetic_qa_scorecard.sql:ro
+      # Fase 6: pipeline documental (archivos, antivirus, calidad, ACL, descargas de un uso; seed marcado como demo)
+      - ./database/scripts/29_knowledge_ingestion_pipeline.sql:/docker-entrypoint-initdb.d/18_knowledge_ingestion_pipeline.sql:ro
+      # Fase 7: proveedores IA neutrales, versionado con aprobación, controles por tenant y guardrails (seed re-etiquetado demo)
+      - ./database/scripts/30_ai_providers_guardrails.sql:/docker-entrypoint-initdb.d/19_ai_providers_guardrails.sql:ro
+      # Búsqueda léxica por OR de términos (independiente de los vectores) y embeddings por tenant con reindexación
+      - ./database/scripts/31_knowledge_lexical_or_search.sql:/docker-entrypoint-initdb.d/20_knowledge_lexical_or_search.sql:ro
+      - ./database/scripts/32_ai_retrieval_embeddings.sql:/docker-entrypoint-initdb.d/21_ai_retrieval_embeddings.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Fase 2: broker de eventos SOLO PARA DESARROLLO (no es RabbitMQ gestionado ni productivo).
+  # Publicado únicamente en 127.0.0.1. La topología (exchanges, colas, DLQ) la declara el worker al arrancar.
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: omnicontact-rabbitmq
+    restart: unless-stopped
+    # Se ejecuta directamente como el usuario rabbitmq (999): en este host, el arranque vía gosu
+    # falla con 'eacces' al leer .erlang.cookie (verificado el 2026-12-05).
+    user: "999:999"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-omnicontact_dev}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?defina RABBITMQ_PASSWORD en .env}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-omnicontact}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - omnicontact_rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # Fase 6: antivirus de la ingestión documental (clamd por TCP), SOLO DESARROLLO, publicado en 127.0.0.1.
+  # El worker falla cerrado: si clamd no responde, ningún archivo pasa a extracción.
+  # Las firmas se actualizan con freshclam dentro del contenedor (requiere salida a Internet).
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: omnicontact-clamav
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${CLAMAV_PORT:-3310}:3310"
+    volumes:
+      - omnicontact_clamav:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 6
+
+volumes:
+  omnicontact_pgdata:
+    name: omnicontact_pgdata
+  omnicontact_rabbitmq:
+    name: omnicontact_rabbitmq
+  omnicontact_clamav:
+    name: omnicontact_clamav
