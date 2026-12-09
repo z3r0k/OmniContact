@@ -251,6 +251,27 @@ export function AgentInboxPage() {
     onError: fail,
   });
 
+  // Fase 10 (ampliación): latido del escritorio. Sin latidos durante el plazo del servidor (2 min), el
+  // worker cierra la presencia en el último latido y el asesor deja de recibir conversaciones.
+  useEffect(() => {
+    if (!presence || presence === 'OFFLINE') return undefined;
+    const beat = async () => {
+      try {
+        const r = await apiFetch<{ presenceState: string; active: boolean; timedOut?: boolean }>('/api/v1/workforce/presence/heartbeat', { method: 'POST' });
+        if (!r.active) {
+          setPresence('');
+          fail(new Error(r.timedOut
+            ? 'Se te marcó desconectado por inactividad. Vuelve a elegir tu estado para recibir conversaciones.'
+            : 'Tu presencia no está activa. Elige tu estado para recibir conversaciones.'));
+        }
+      } catch {
+        // Sin red: el próximo latido lo reintenta; si se supera el plazo, el servidor cerrará la presencia
+      }
+    };
+    const timer = window.setInterval(() => void beat(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [presence]);
+
   const sendMutation = useMutation({
     mutationFn: (bodyText: string) =>
       apiFetch(`/api/v1/conversations/${activeId}/messages`, { method: 'POST', body: JSON.stringify({ bodyText, contentType: 'TEXT' }) }),

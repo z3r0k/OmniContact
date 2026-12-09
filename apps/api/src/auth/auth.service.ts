@@ -20,6 +20,7 @@ import { AuthUser, SessionScope } from './auth.types';
 import { MfaCheckOutcome, MfaService } from './mfa.service';
 import { requiresMfa } from './mfa-policy';
 import { resolveEffectivePermissions } from './permissions';
+import { logoutPresence } from '../workforce/presence';
 
 export interface TenantOption {
   id: string;
@@ -355,12 +356,15 @@ export class AuthService {
     await this.db.revokeSession(user.sessionId, 'LOGOUT');
     await this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
-      (client) =>
-        client.query(
+      async (client) => {
+        await client.query(
           `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, correlation_id)
            VALUES ($1, 'USER', $2, 'AUTH_SESSION_REVOKED', 'iam.sessions', $3, $4)`,
           [user.tenantId, user.userId, user.sessionId, user.correlationId],
-        ),
+        );
+        // Fase 10 (ampliación): el cierre de sesión cierra el intervalo de presencia vigente
+        await logoutPresence(client, user.tenantId, user.userId);
+      },
     );
     await this.realtime.disconnectSession(user.sessionId, 'LOGOUT');
     return { status: 'logged_out' };

@@ -80,6 +80,10 @@ services:
       - ./database/scripts/35_routing_desktop_acw.sql:/docker-entrypoint-initdb.d/24_routing_desktop_acw.sql:ro
       # Fase 10: sentimiento por reglas (sombra), ciclo de alertas, WFM con baselines y capacitación con evidencia (seed re-etiquetado demo)
       - ./database/scripts/36_sentiment_alerts_wfm_training.sql:/docker-entrypoint-initdb.d/25_sentiment_alerts_wfm_training.sql:ro
+      # Fase 10 (ampliación): presencia medida, ciclo de asignaciones, objetivos de nivel de servicio (Erlang C)
+      - ./database/scripts/37_presence_concurrency_erlang.sql:/docker-entrypoint-initdb.d/26_presence_concurrency_erlang.sql:ro
+      # Ingreso con un único cálculo bcrypt (corrige latencia de ~17 s con contraseña errónea)
+      - ./database/scripts/38_auth_authenticate_single_hash.sql:/docker-entrypoint-initdb.d/27_auth_authenticate_single_hash.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

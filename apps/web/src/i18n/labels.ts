@@ -121,6 +121,13 @@ const DICTIONARY: Record<string, string> = {
   CUMPLE: 'Cumple el umbral',
   NO_CUMPLE: 'No cumple el umbral',
   INDETERMINADO: 'Indeterminado',
+  SIN_OBJETIVO_DECLARADO: 'Sin objetivo de servicio declarado',
+  CALCULADO: 'Calculada',
+  NO_DISPONIBLE: 'No disponible',
+  MEDIDO: 'Medido',
+  NO_DECLARADO: 'No declarado',
+  DECLARADO: 'Declarado',
+  HEARTBEAT_TIMEOUT: 'Desconexión por inactividad',
 
   // Presencia
   AVAILABLE: 'Disponible',

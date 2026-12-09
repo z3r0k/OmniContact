@@ -27,6 +27,7 @@ import { WebchatGateway } from '../../realtime/webchat.gateway';
 import { enqueueOutboundDelivery } from '../../channels/outbound-queue';
 import { evaluateCandidates, loadConversationForRouting, loadPublishedPolicy } from '../../routing/candidates';
 import { DEFAULT_HARD_RULES, overrideBlockers } from '../../routing/hard-rules';
+import { setAssignmentSource } from '../../routing/assignment-source';
 
 const messageSchema = z.object({
   bodyText: z.string().min(1).max(4000),
@@ -389,6 +390,7 @@ export class ConversationsService {
         }
         const bypassed = target.ruleResults.filter((r) => r.outcome === 'FAIL').map((r) => r.detail);
         const previousAgentId = conv.assigned_user_id;
+        await setAssignmentSource(client, body.assignedUserId === user.userId ? 'MANUAL_CLAIM' : 'SUPERVISOR_ASSIGN');
         const upd = await client.query(
           `UPDATE conversation.conversations
            SET assigned_user_id = $2,

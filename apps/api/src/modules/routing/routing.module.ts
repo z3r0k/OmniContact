@@ -22,6 +22,8 @@ import { enqueueDomainEvent } from '../../messaging/domain-events';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { EvaluatedCandidate, evaluateCandidates, loadConversationForRouting, loadPublishedPolicy, loadQueue } from '../../routing/candidates';
 import { configSha256, overrideBlockers, rankEligible, ROUTING_ENGINE_ID } from '../../routing/hard-rules';
+import { changePresence, heartbeat, heartbeatTimeoutSec as heartbeatTimeoutSecValue } from '../../workforce/presence';
+import { setAssignmentSource } from '../../routing/assignment-source';
 
 /**
  * M13 Colas/presencia + M14 Smart Routing (Blueprint §8) — Fase 9.
@@ -188,6 +190,7 @@ export class RoutingService {
         if (!body.shadowMode) {
           if (winner && CAN_BE_ASSIGNED_FROM.has(c.status)) {
             assignedToWinner = true;
+            await setAssignmentSource(client, 'SMART_ROUTING');
             const upd = await client.query<{ status: string }>(
               `UPDATE conversation.conversations SET assigned_user_id = $2, queue_id = $3, status = 'ASSIGNED'
                WHERE id = $1 RETURNING status::text`,
@@ -341,6 +344,7 @@ export class RoutingService {
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
           [user.tenantId, decisionId, conversation_id, user.userId, selected_queue_id, body.newAgentId, body.reason],
         );
+        await setAssignmentSource(client, 'SUPERVISOR_ASSIGN');
         await client.query(
           `UPDATE conversation.conversations
            SET assigned_user_id = $2,
@@ -375,6 +379,8 @@ export class RoutingService {
     return this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
       async (client) => {
+        // Historial de presencia medido por el servidor (cierra el intervalo anterior)
+        const transition = await changePresence(client, user.tenantId, user.userId, body.presenceState, 'AGENT_DESKTOP');
         const load = await client.query<{ voice: number; chat: number; email: number }>(
           `SELECT
              count(*) FILTER (WHERE channel_type IN ('TELEPHONY','VOICEBOT'))::int AS voice,
@@ -405,8 +411,16 @@ export class RoutingService {
           { userId: user.userId, presenceState: body.presenceState, isRoutable: routable },
           user.userId,
         );
-        return snap.rows[0];
+        return { ...snap.rows[0], presenceChanged: transition.changed, heartbeatTimeoutSec: heartbeatTimeoutSecValue() };
       },
+    );
+  }
+
+  /** Latido del escritorio: mantiene vigente la presencia; sin latidos, el worker la cierra. */
+  presenceHeartbeat(user: AuthUser) {
+    return this.db.withTenantTx(
+      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
+      async (client) => ({ ...(await heartbeat(client, user.tenantId, user.userId)), heartbeatTimeoutSec: heartbeatTimeoutSecValue() }),
     );
   }
 }
@@ -457,6 +471,13 @@ export class RoutingController {
     const parsed = presenceSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
     return this.service.setPresence(user, parsed.data);
+  }
+
+  @Post('workforce/presence/heartbeat')
+  @RequirePermissions(PERMISSIONS.INBOX_HANDLE)
+  @ApiOperation({ summary: 'Latido del escritorio del asesor (mantiene vigente su presencia)' })
+  presenceHeartbeat(@CurrentUser() user: AuthUser) {
+    return this.service.presenceHeartbeat(user);
   }
 }
 

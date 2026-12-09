@@ -31,13 +31,24 @@ type Overview = {
   forecasts: ForecastRun[];
   exPostAccuracy: Array<Record<string, string | number | null>>;
   thresholds: Array<{ id: string; metric: string; value: string; work_type: string | null; rationale: string; declared_by_name: string | null; created_at: string }>;
+  serviceLevelTargets: Array<{ id: string; channel_type: string; queue_name: string | null; target_pct: string; threshold_sec: number; rationale: string;
+    declared_by_name: string | null }>;
   demo: { notice: string; accuracy: Array<{ forecast_model_code: string; algorithm_family: string; channel_type: string; wape: string; bias: string; mae: string }>;
     scenarios: Array<{ id: string; scenario_name: string; simulated_headcount: string; simulated_cost_usd: string }> };
 };
 type ForecastResult = {
   id: string; status: string; model?: string;
-  points?: Array<{ local: string; predicted: number; lower: number; upper: number; net: number | null }>;
+  points?: Array<{ local: string; predicted: number; lower: number; upper: number; net: number | null; gross: number | null }>;
   insufficiency?: Record<string, unknown>;
+  capacity?: { staffing: { status: string; method: string | null; reason?: string; ahtEffectiveSec?: number }; shrinkage: { status: string; pct?: number } };
+};
+type Measure = { reliable: boolean };
+type Capacity = {
+  handleTime: Measure & { valueSec: number | null; sample: number; minSample: number };
+  concurrency: Measure & { value: number | null; busyHours: number; minBusyHours: number; agents: number };
+  shrinkage: Measure & { pct: number | null; loggedHours: number; minLoggedHours: number; hoursByState: Record<string, number>; scope: string };
+  serviceLevelTarget: { target_pct: string; threshold_sec: number } | null;
+  window: { from: string; to: string };
 };
 
 const CHANNELS = ['WEB_CHAT', 'WHATSAPP', 'EMAIL', 'TELEPHONY'] as const;
@@ -52,6 +63,11 @@ export function WfmPage() {
   const [lastForecast, setLastForecast] = useState<ForecastResult | null>(null);
 
   const overview = useQuery({ queryKey: ['wfm-forecast'], queryFn: () => apiFetch<Overview>('/api/v1/wfm/forecast') });
+  const capacity = useQuery({
+    queryKey: ['wfm-capacity', channelType],
+    queryFn: () => apiFetch<Capacity>(`/api/v1/wfm/capacity?channelType=${channelType}`),
+  });
+  const [sl, setSl] = useState({ targetPct: '', thresholdSec: '', rationale: '' });
   const refresh = () => void qc.invalidateQueries({ queryKey: ['wfm-forecast'] });
   const onError = (e: unknown) => setError(e instanceof Error ? e.message : 'Error inesperado');
   const post = <T,>(url: string, body: object) => apiFetch<T>(url, { method: 'POST', body: JSON.stringify(body) });
@@ -69,10 +85,19 @@ export function WfmPage() {
     onSuccess: (r) => { setError(null); setLastForecast(r); refresh(); }, onError,
   });
 
+  const declareSl = useMutation({
+    mutationFn: () => post('/api/v1/wfm/service-levels', {
+      channelType, targetPct: Number(sl.targetPct) / 100, thresholdSec: Number(sl.thresholdSec), rationale: sl.rationale, approvedRole: 'WFM',
+    }),
+    onSuccess: () => { setError(null); setSl({ targetPct: '', thresholdSec: '', rationale: '' }); refresh(); void capacity.refetch(); }, onError,
+  });
+
   if (overview.isLoading) return <LoadingState />;
   const d = overview.data;
   const busy = rebuild.isPending || backtest.isPending || forecast.isPending;
-  const chart = (lastForecast?.points ?? []).map((p) => ({ hora: p.local.slice(5, 16), pronostico: p.predicted, p10: p.lower, p90: p.upper }));
+  const chart = (lastForecast?.points ?? []).map((p) => ({ hora: p.local.slice(5, 16), pronostico: p.predicted, p10: p.lower, p90: p.upper,
+    neto: p.net ?? undefined, bruto: p.gross ?? undefined }));
+  const cap = capacity.data;
 
   return (
     <div>
@@ -125,6 +150,8 @@ export function WfmPage() {
                 <Line type="monotone" dataKey="pronostico" name="Pronóstico" stroke="#4f46e5" strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="p10" name="P10" stroke="#94a3b8" strokeDasharray="4 4" dot={false} />
                 <Line type="monotone" dataKey="p90" name="P90" stroke="#94a3b8" strokeDasharray="4 4" dot={false} />
+                <Line type="stepAfter" dataKey="neto" name="Asesores netos" stroke="#10b981" dot={false} />
+                <Line type="stepAfter" dataKey="bruto" name="Asesores brutos" stroke="#f59e0b" dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -165,6 +192,52 @@ export function WfmPage() {
             rows={d!.forecasts.map((f) => [f.channel_type, f.status, f.selection?.model ?? '—',
               `${f.horizon_start?.slice(0, 10)} → ${f.horizon_end?.slice(0, 10)}`,
               f.capacity?.aht ? (f.capacity.aht.reliable ? 'Sí' : 'No') : '—', f.capacity?.shrinkage?.status ?? '—'])} />
+        )}
+      </Section>
+
+      {lastForecast?.capacity && (
+        <p className="-mt-4 mb-6 text-xs text-slate-600">
+          Dotación: <StatusBadge status={lastForecast.capacity.staffing.status} /> {lastForecast.capacity.staffing.method ?? ''}
+          {lastForecast.capacity.staffing.reason && ` — ${lastForecast.capacity.staffing.reason}`} · Shrinkage: {lastForecast.capacity.shrinkage.status}
+          {lastForecast.capacity.shrinkage.pct !== undefined && ` (${lastForecast.capacity.shrinkage.pct} %)`}
+        </p>
+      )}
+
+      <Section title={`Capacidad medida — ${channelType} (últimos 28 días)`}>
+        {!cap ? <Empty text="Sin datos de capacidad." /> : (
+          <>
+            <Table head={['Variable', 'Valor', 'Muestra', 'Mínimo', 'Confiable']}
+              rows={[
+                ['Tiempo de atención (s)', fmt(cap.handleTime.valueSec, 0), `${cap.handleTime.sample} atenciones`, cap.handleTime.minSample, cap.handleTime.reliable ? 'Sí' : 'No'],
+                ['Concurrencia', fmt(cap.concurrency.value, 2), `${cap.concurrency.busyHours} h atendiendo`, `${cap.concurrency.minBusyHours} h`, cap.concurrency.reliable ? 'Sí' : 'No'],
+                ['Shrinkage interno (%)', fmt(cap.shrinkage.pct, 2), `${cap.shrinkage.loggedHours} h conectadas`, `${cap.shrinkage.minLoggedHours} h`, cap.shrinkage.reliable ? 'Sí' : 'No'],
+                ['Objetivo de servicio', cap.serviceLevelTarget ? `${Math.round(Number(cap.serviceLevelTarget.target_pct) * 100)} % en ${cap.serviceLevelTarget.threshold_sec} s` : 'Sin declarar', '—', '—', '—'],
+              ]} />
+            <p className="px-4 py-2 text-[11px] text-slate-500">{cap.shrinkage.scope} Sin muestra suficiente la variable no se usa en el pronóstico.</p>
+          </>
+        )}
+        {canManage && (
+          <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 p-4 text-xs">
+            <span className="font-semibold text-slate-700">Declarar objetivo para {channelType}:</span>
+            <input placeholder="% (ej. 80)" value={sl.targetPct} onChange={(e) => setSl({ ...sl, targetPct: e.target.value })}
+              className="w-24 rounded-lg border border-slate-300 px-2 py-1" />
+            <input placeholder="segundos (ej. 20)" value={sl.thresholdSec} onChange={(e) => setSl({ ...sl, thresholdSec: e.target.value })}
+              className="w-32 rounded-lg border border-slate-300 px-2 py-1" />
+            <input placeholder="Justificación (mín. 10 caracteres)" value={sl.rationale} onChange={(e) => setSl({ ...sl, rationale: e.target.value })}
+              className="w-72 rounded-lg border border-slate-300 px-2 py-1" />
+            <button type="button" disabled={declareSl.isPending} onClick={() => declareSl.mutate()}
+              className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1 font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50">
+              Declarar
+            </button>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Objetivos de nivel de servicio declarados">
+        {(d?.serviceLevelTargets ?? []).length === 0 ? <Empty text="Sin objetivos: Erlang C no se calcula." /> : (
+          <Table head={['Canal', 'Cola', 'Objetivo', 'Justificación', 'Declarado por']}
+            rows={d!.serviceLevelTargets.map((x) => [x.channel_type, x.queue_name ?? 'Todas', `${Math.round(Number(x.target_pct) * 100)} % en ${x.threshold_sec} s`,
+              x.rationale, x.declared_by_name ?? '—'])} />
         )}
       </Section>
 

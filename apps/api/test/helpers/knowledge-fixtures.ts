@@ -69,7 +69,9 @@ const wp = (text: string, style?: string, list = false) =>
 const wtbl = (rows: string[][]) =>
   `<w:tbl>${rows.map((r) => `<w:tr>${r.map((c) => `<w:tc><w:p><w:r><w:t>${c}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
 
-export async function buildDocx(opts: { macro?: boolean; bombBytes?: number; remoteTemplate?: boolean } = {}): Promise<Buffer> {
+// `marker`: término único por ejecución. La base de pruebas es persistente y acumula copias de este
+// documento; con el marcador, la búsqueda de la ejecución actual no depende del top-N de copias viejas.
+export async function buildDocx(opts: { macro?: boolean; bombBytes?: number; remoteTemplate?: boolean; marker?: string } = {}): Promise<Buffer> {
   const zip = new JSZip();
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${CT_DEFAULTS}` +
     `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
@@ -77,7 +79,7 @@ export async function buildDocx(opts: { macro?: boolean; bombBytes?: number; rem
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>` +
     wp('Procedimiento de bloqueo de tarjeta', 'Heading1') +
-    wp('Este procedimiento sintético describe cómo bloquear una tarjeta reportada como perdida.') +
+    wp(`Este procedimiento sintético${opts.marker ? ` (referencia ${opts.marker})` : ''} describe cómo bloquear una tarjeta reportada como perdida.`) +
     wp('Pasos', 'Heading2') +
     wp('Verificar identidad del titular', undefined, true) + wp('Confirmar el número de la tarjeta', undefined, true) + wp('Registrar el bloqueo en el sistema', undefined, true) +
     wp('Tiempos de atención', 'Heading2') +

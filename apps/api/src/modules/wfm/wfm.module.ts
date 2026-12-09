@@ -13,6 +13,9 @@ import {
   addDays, backtest, buildSeries, checkThresholds, DEFAULT_BACKTEST, ENGINE_VERSION, forecast, key, MODEL_FAMILY, ModelCode,
   MODELS, REFERENCE_MODEL, Series, volumeDrift, workTypeOf,
 } from '../../wfm/forecast';
+import {
+  CAPACITY_ENGINE_VERSION, measureConcurrency, measureHandleTime, measureShrinkage, requiredAgents,
+} from '../../wfm/capacity';
 
 /**
  * Fase 10 — Forecasting y WFM sobre históricos reales (M20/P10; Blueprint §11).
@@ -22,7 +25,9 @@ import {
  *  2. Backtesting fuera de muestra de los baselines, con puntos registrados (real, predicho, P10–P90).
  *  3. Pronóstico con el mejor baseline validado, intervalos y versión del modelo; si no hay historia
  *     suficiente queda INSUFFICIENT_HISTORY (no se inventa una cifra).
- *  4. Capacidad: AHT y abandono solo con muestra suficiente; shrinkage solo si se declara.
+ *  4. Capacidad (ampliación): tiempo de atención, concurrencia y shrinkage MEDIDOS (asignaciones con ciclo de
+ *     vida e intervalos de presencia), cada uno con muestra mínima; Erlang C solo con objetivo de nivel de
+ *     servicio declarado. Sin datos suficientes: NO_DISPONIBLE (el shrinkage declarado sigue siendo opción).
  *  5. Umbrales de aceptación: los declara WFM/Operaciones; sin ellos el estado es SIN_UMBRAL_APROBADO.
  * Los datos SEED_DEMO del seed se muestran aparte como demostración.
  */
@@ -53,8 +58,21 @@ const thresholdSchema = z.object({
   rationale: z.string().trim().min(10).max(1000),
   approvedRole: z.enum(['WFM', 'OPERATIONS']),
 }).strict();
-/** Muestra mínima de AHT para usarla en capacidad (conversaciones con duración medida). */
-const MIN_AHT_SAMPLE = 30;
+const serviceLevelSchema = z.object({
+  channelType: channel,
+  queueId: z.string().uuid().nullable().default(null),
+  targetPct: z.number().gt(0).lt(1),
+  thresholdSec: z.number().int().min(1).max(86_400),
+  rationale: z.string().trim().min(10).max(1000),
+  approvedRole: z.enum(['WFM', 'OPERATIONS']),
+}).strict();
+const capacityQuery = z.object({
+  channelType: channel,
+  queueId: z.string().uuid().optional(),
+  days: z.coerce.number().int().min(7).max(90).default(28),
+});
+/** Ventana de medición de capacidad usada por el pronóstico. */
+const CAPACITY_WINDOW_DAYS = 28;
 
 const bad = (e: z.ZodError) => new BadRequestException(e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', '));
 const ZERO = '00000000-0000-0000-0000-000000000000';
@@ -272,18 +290,42 @@ export class WfmService {
         const id = await baseInsert('INSUFFICIENT_HISTORY', null, { insufficiency: { reason: 'MODEL_CANNOT_PREDICT_HORIZON', model } });
         return { id, status: 'INSUFFICIENT_HISTORY', backtestRunId: bt.id, insufficiency: { reason: 'MODEL_CANNOT_PREDICT_HORIZON', model }, points: [] };
       }
-      // Capacidad: solo con datos medidos suficientes; el shrinkage solo si se declaró con su fuente
-      const ahtN = rows.reduce((a, r) => a + Number(r.aht_n ?? 0), 0);
-      const aht = ahtN ? rows.reduce((a, r) => a + Number(r.aht ?? 0) * Number(r.aht_n ?? 0), 0) / ahtN : null;
+      // Capacidad: solo con mediciones suficientes (o shrinkage declarado con su fuente); Erlang solo con objetivo declarado
       const totalV = rows.reduce((a, r) => a + Number(r.v), 0);
       const abandoned = rows.reduce((a, r) => a + Number(r.abandoned), 0);
-      const ahtReliable = aht !== null && ahtN >= MIN_AHT_SAMPLE;
+      const to = new Date();
+      const meas = await this.measureCapacity(c, b.channelType, b.queueId, new Date(to.getTime() - CAPACITY_WINDOW_DAYS * 86_400_000), to);
+      const target = await this.serviceLevelTarget(c, b.channelType, b.queueId);
+      const ht = meas.handleTime;
+      const conc = meas.concurrency;
+      const shrinkage = meas.shrinkage.reliable
+        ? { status: 'MEDIDO', pct: meas.shrinkage.pct, measured: meas.shrinkage }
+        : b.shrinkagePct !== undefined
+          ? { status: 'DECLARADO', pct: b.shrinkagePct, source: b.shrinkageSource, measured: meas.shrinkage }
+          : { status: 'NO_DECLARADO', measured: meas.shrinkage };
+      const shrinkPct = shrinkage.status === 'NO_DECLARADO' ? null : Number(shrinkage.pct);
+      let staffing: { status: string; method: string | null; reason?: string; ahtEffectiveSec?: number };
+      if (!ht.reliable) staffing = { status: 'NO_DISPONIBLE', method: null, reason: `Tiempo de atención medido con ${ht.sample} de ${ht.minSample} atenciones mínimas` };
+      else if (workType === 'EMAIL_BACKLOG') staffing = { status: 'NO_DISPONIBLE', method: null, reason: 'Correo: se gestiona como backlog; no se dimensiona por intervalo' };
+      else if ((workType === 'CHAT_CONCURRENT' || workType === 'ASYNC_MESSAGING') && !conc.reliable) {
+        staffing = { status: 'NO_DISPONIBLE', method: null, reason: `Concurrencia medida en ${conc.busyHours} h de ${conc.minBusyHours} h mínimas` };
+      } else if ((workType === 'VOICE_INBOUND' || workType === 'CHAT_CONCURRENT') && !target) {
+        staffing = { status: 'SIN_OBJETIVO_DECLARADO', method: null, reason: 'Erlang C requiere un objetivo de nivel de servicio declarado por WFM/Operaciones' };
+      } else if (workType === 'VOICE_INBOUND') staffing = { status: 'CALCULADO', method: 'ERLANG_C', ahtEffectiveSec: ht.valueSec! };
+      else if (workType === 'CHAT_CONCURRENT') staffing = { status: 'CALCULADO', method: 'ERLANG_C_CONCURRENCY_ADJUSTED', ahtEffectiveSec: Math.round((ht.valueSec! / conc.value!) * 100) / 100 };
+      else staffing = { status: 'CALCULADO', method: 'WORKLOAD', ahtEffectiveSec: Math.round((ht.valueSec! / conc.value!) * 100) / 100 };
       const capacity = {
-        aht: { valueSec: aht === null ? null : Math.round(aht * 100) / 100, sample: ahtN, reliable: ahtReliable, minSample: MIN_AHT_SAMPLE },
+        engine: CAPACITY_ENGINE_VERSION,
+        window: meas.window,
+        aht: ht,
+        concurrency: conc,
+        shrinkage,
+        serviceLevelTarget: target,
         abandonRate: totalV ? Math.round((abandoned / totalV) * 10_000) / 10_000 : null,
-        concurrency: { status: 'NO_DISPONIBLE', reason: 'No hay medición confiable de concurrencia por asesor' },
-        shrinkage: b.shrinkagePct === undefined ? { status: 'NO_DECLARADO' } : { status: 'DECLARADO', pct: b.shrinkagePct, source: b.shrinkageSource },
-        method: 'Carga de trabajo = volumen × AHT / duración del intervalo (sin Erlang ni nivel de servicio). Bruto = neto / (1 − shrinkage).',
+        staffing,
+        method: 'Voz: Erlang C con el tiempo de atención medido. Chat: Erlang C con tiempo efectivo = atención / concurrencia medida (aproximación). '
+          + 'Mensajería asíncrona: carga de trabajo = volumen × tiempo efectivo / intervalo. Correo: no se dimensiona por intervalo. '
+          + 'Bruto = neto / (1 − shrinkage). Sin datos o sin objetivo: no se calcula.',
       };
       const modelVersionId = await this.ensureModelVersion(c, model, b.intervalMinutes, user.userId);
       const selection = { model, reason: 'Menor WAPE en backtesting fuera de muestra', reference: bt.reference, bestBeatsReference: bt.bestBeatsReference,
@@ -291,9 +333,19 @@ export class WfmService {
       const id = await baseInsert('COMPLETED', modelVersionId, { selection, capacity });
       const secs = b.intervalMinutes * 60;
       const out = points.map((p) => {
-        const net = ahtReliable && workType !== 'EMAIL_BACKLOG' ? Math.round(((p.predicted * aht!) / secs) * 100) / 100 : null;
-        const gross = net !== null && b.shrinkagePct !== undefined && b.shrinkagePct < 95 ? Math.round((net / (1 - b.shrinkagePct / 100)) * 100) / 100 : null;
-        return { ...p, local: key(p.date, p.slot), net, gross };
+        let net: number | null = null;
+        let erlang: { serviceLevel: number; occupancy: number | null; asaSec: number | null; trafficErlangs: number } | null = null;
+        if (staffing.status === 'CALCULADO' && staffing.ahtEffectiveSec) {
+          if (staffing.method === 'WORKLOAD') net = Math.round(((p.predicted * staffing.ahtEffectiveSec) / secs) * 100) / 100;
+          else {
+            const r = requiredAgents({ volume: p.predicted, intervalSec: secs, ahtSec: staffing.ahtEffectiveSec, targetPct: Number(target!.target_pct),
+              thresholdSec: Number(target!.threshold_sec) });
+            net = r.agents;
+            erlang = { serviceLevel: r.serviceLevel, occupancy: r.occupancy, asaSec: r.asaSec, trafficErlangs: r.trafficErlangs };
+          }
+        }
+        const gross = net !== null && shrinkPct !== null && shrinkPct < 95 ? Math.round((net / (1 - shrinkPct / 100)) * 100) / 100 : null;
+        return { ...p, local: key(p.date, p.slot), net, gross, erlang };
       });
       await c.query(
         `INSERT INTO wfm.forecast_points (tenant_id, forecast_run_id, interval_start, interval_end, predicted_volume, lower_bound_p10, upper_bound_p90,
@@ -301,7 +353,7 @@ export class WfmService {
          SELECT platform.current_tenant_id(), $1, x.local::timestamp AT TIME ZONE $2, (x.local::timestamp + make_interval(mins => $3)) AT TIME ZONE $2,
                 x.predicted, x.lower, x.upper, $4, x.net, x.gross, 80, 'OPERATIONAL'
            FROM jsonb_to_recordset($5::jsonb) AS x(local text, predicted numeric, lower numeric, upper numeric, net numeric, gross numeric)`,
-        [id, tz, b.intervalMinutes, ahtReliable ? Math.round(aht! * 100) / 100 : null, JSON.stringify(out)]);
+        [id, tz, b.intervalMinutes, ht.reliable ? ht.valueSec : null, JSON.stringify(out)]);
       await c.query(
         `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, correlation_id)
          VALUES ($1, 'USER', $2, 'WFM_FORECAST_CREATED', 'wfm.forecast_runs', $3, $4::jsonb, $5)`,
@@ -337,13 +389,18 @@ export class WfmService {
       const thresholds = await c.query(
         `SELECT t.id, t.metric, t.value, t.work_type, t.rationale, t.approved_role, t.declared_by, u.full_name AS declared_by_name, t.created_at
            FROM wfm.forecast_acceptance_thresholds t LEFT JOIN iam.users u ON u.id = t.declared_by ORDER BY t.created_at DESC LIMIT 50`);
+      const serviceLevels = await c.query(
+        `SELECT t.id, t.channel_type::text AS channel_type, t.queue_id, q.name AS queue_name, t.target_pct, t.threshold_sec, t.rationale, t.approved_role,
+                u.full_name AS declared_by_name, t.created_at
+           FROM wfm.service_level_targets t LEFT JOIN workforce.queues q ON q.tenant_id = t.tenant_id AND q.id = t.queue_id
+           LEFT JOIN iam.users u ON u.id = t.declared_by ORDER BY t.created_at DESC LIMIT 50`);
       const demoAccuracy = await c.query(`SELECT * FROM analytics.v_wfm_forecast_accuracy WHERE data_origin = 'SEED_DEMO' ORDER BY wape ASC NULLS LAST LIMIT 20`);
       const demoScenarios = await c.query(
         `SELECT id, scenario_name, target_sla_pct, shrinkage_pct, simulated_headcount, simulated_cost_usd
            FROM wfm.staffing_scenarios WHERE data_origin = 'SEED_DEMO' ORDER BY created_at DESC LIMIT 10`);
       return {
         timezone: tz, engineVersion: ENGINE_VERSION, dataset: dataset.rows, backtests: backtests.rows, forecasts: forecasts.rows,
-        exPostAccuracy: exPost.rows, thresholds: thresholds.rows,
+        exPostAccuracy: exPost.rows, thresholds: thresholds.rows, serviceLevelTargets: serviceLevels.rows,
         demo: { notice: 'Datos de demostración del seed: no provienen de históricos ni de un modelo ejecutado.', accuracy: demoAccuracy.rows, scenarios: demoScenarios.rows },
       };
     });
@@ -370,6 +427,68 @@ export class WfmService {
                 required_agents_gross, confidence_level_pct
            FROM wfm.forecast_points WHERE forecast_run_id = $1 ORDER BY interval_start`, [id]);
       return { run, points: points.rows };
+    });
+  }
+
+  /** Objetivo vigente: el de la cola si existe; si no, el del canal (sin cola). */
+  private async serviceLevelTarget(c: PoolClient, channelType: string, queueId: string | null) {
+    return (await c.query<{ id: string; target_pct: string; threshold_sec: number; queue_id: string | null; created_at: string }>(
+      `SELECT id, target_pct, threshold_sec, queue_id, created_at FROM wfm.service_level_targets
+        WHERE channel_type = $1::channel.channel_type AND (queue_id IS NULL OR queue_id = $2::uuid)
+        ORDER BY (queue_id IS NOT NULL) DESC, created_at DESC LIMIT 1`, [channelType, queueId])).rows[0] ?? null;
+  }
+
+  /** Mediciones del segmento en la ventana: atención y concurrencia (asignaciones), shrinkage (presencia). */
+  private async measureCapacity(c: PoolClient, channelType: string, queueId: string | null, from: Date, to: Date) {
+    const asg = await c.query<{ user_id: string; s: string; e: string }>(
+      `SELECT a.assigned_user_id AS user_id, (extract(epoch FROM a.assigned_at) * 1000)::bigint AS s, (extract(epoch FROM a.released_at) * 1000)::bigint AS e
+         FROM conversation.conversation_assignments a
+         JOIN conversation.conversations cv ON cv.tenant_id = a.tenant_id AND cv.id = a.conversation_id
+        WHERE a.lifecycle_tracked AND a.released_at IS NOT NULL AND a.assigned_user_id IS NOT NULL
+          AND cv.channel_type = $1::channel.channel_type AND ($2::uuid IS NULL OR a.queue_id = $2::uuid)
+          AND a.assigned_at >= $3 AND a.released_at <= $4`, [channelType, queueId, from, to]);
+    const assignments = asg.rows.map((r) => ({ userId: r.user_id, start: Number(r.s), end: Number(r.e) }));
+    // Población del shrinkage: miembros de la cola; sin cola, quienes atendieron el canal en la ventana
+    const users = queueId
+      ? (await c.query<{ user_id: string }>(`SELECT user_id FROM workforce.queue_members WHERE queue_id = $1`, [queueId])).rows.map((r) => r.user_id)
+      : [...new Set(assignments.map((a) => a.userId))];
+    const pres = users.length ? await c.query<{ user_id: string; presence_state: string; s: string; e: string }>(
+      `SELECT user_id, presence_state, (extract(epoch FROM greatest(started_at, $2)) * 1000)::bigint AS s,
+              (extract(epoch FROM least(ended_at, $3)) * 1000)::bigint AS e
+         FROM workforce.agent_presence_events
+        WHERE data_origin = 'OPERATIONAL' AND user_id = ANY ($1::uuid[]) AND ended_at > $2 AND started_at < $3`, [users, from, to]) : { rows: [] };
+    return {
+      window: { from: from.toISOString(), to: to.toISOString() },
+      handleTime: measureHandleTime(assignments),
+      concurrency: measureConcurrency(assignments),
+      shrinkage: measureShrinkage(pres.rows.map((r) => ({ userId: r.user_id, state: r.presence_state, start: Number(r.s), end: Number(r.e) }))),
+    };
+  }
+
+  capacity(user: AuthUser, q: z.infer<typeof capacityQuery>) {
+    return this.db.withTenantTx(this.ctx(user), async (c) => {
+      const to = new Date();
+      const m = await this.measureCapacity(c, q.channelType, q.queueId ?? null, new Date(to.getTime() - q.days * 86_400_000), to);
+      return {
+        engine: CAPACITY_ENGINE_VERSION, segment: { channelType: q.channelType, workType: workTypeOf(q.channelType), queueId: q.queueId ?? null },
+        ...m, serviceLevelTarget: await this.serviceLevelTarget(c, q.channelType, q.queueId ?? null),
+        note: 'Mediciones del servidor (asignaciones con ciclo de vida e intervalos de presencia cerrados). No son evaluaciones individuales.',
+      };
+    });
+  }
+
+  declareServiceLevel(user: AuthUser, b: z.infer<typeof serviceLevelSchema>) {
+    return this.db.withTenantTx(this.ctx(user), async (c) => {
+      if (b.queueId && !(await c.query(`SELECT 1 FROM workforce.queues WHERE id = $1`, [b.queueId])).rowCount) throw new NotFoundException('Cola no encontrada');
+      const ins = await c.query<{ id: string }>(
+        `INSERT INTO wfm.service_level_targets (tenant_id, channel_type, queue_id, target_pct, threshold_sec, rationale, approved_role, declared_by)
+         VALUES ($1, $2::channel.channel_type, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [user.tenantId, b.channelType, b.queueId, b.targetPct, b.thresholdSec, b.rationale, b.approvedRole, user.userId]);
+      await c.query(
+        `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, correlation_id)
+         VALUES ($1, 'USER', $2, 'WFM_SERVICE_LEVEL_DECLARED', 'wfm.service_level_targets', $3, $4::jsonb, $5)`,
+        [user.tenantId, user.userId, ins.rows[0].id, JSON.stringify(b), user.correlationId]);
+      return { id: ins.rows[0].id };
     });
   }
 
@@ -440,6 +559,24 @@ export class WfmController {
   @RequirePermissions(PERMISSIONS.WFM_MANAGE, PERMISSIONS.METRICS_READ)
   getForecast(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.getForecast(user, id);
+  }
+
+  @Get('capacity')
+  @RequirePermissions(PERMISSIONS.WFM_MANAGE, PERMISSIONS.METRICS_READ)
+  @ApiOperation({ summary: 'Capacidad medida del segmento: atención, concurrencia y shrinkage con su muestra' })
+  capacity(@CurrentUser() user: AuthUser, @Query() query: unknown) {
+    const p = capacityQuery.safeParse(query);
+    if (!p.success) throw bad(p.error);
+    return this.service.capacity(user, p.data);
+  }
+
+  @Post('service-levels')
+  @RequirePermissions(PERMISSIONS.WFM_MANAGE)
+  @ApiOperation({ summary: 'Declara el objetivo de nivel de servicio (porcentaje y segundos) por canal o cola' })
+  declareServiceLevel(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    const p = serviceLevelSchema.safeParse(body);
+    if (!p.success) throw bad(p.error);
+    return this.service.declareServiceLevel(user, p.data);
   }
 
   @Post('thresholds')

@@ -22,6 +22,7 @@ import * as F from './helpers/knowledge-fixtures';
  */
 const ACME = '11111111-1111-1111-1111-111111111111';
 const run = randomBytes(3).toString('hex').toUpperCase();
+const marker = `ref${run.toLowerCase()}`;
 const AV_PORT = process.env.CLAMAV_TEST_PORT;
 const workerErrors: string[] = [];
 const silent = { log: (level: string, event: string, data?: Record<string, unknown>) => {
@@ -134,14 +135,14 @@ describe.skipIf(!AV_PORT)('Fase 6 — pipeline documental (API, worker, base y C
 
     const pdf = F.textPdf();
     await accepted('pdf', editor, 'politica-reembolsos.pdf', pdf, 'application/pdf', meta('Reembolsos PDF'));
-    await accepted('docx', editor, 'bloqueo-tarjeta.docx', await F.buildDocx(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', meta('Bloqueo DOCX'));
+    await accepted('docx', editor, 'bloqueo-tarjeta.docx', await F.buildDocx({ marker }), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', meta('Bloqueo DOCX'));
     await accepted('xlsx', editor, 'tarifas.xlsx', await F.buildXlsx(), '', meta('Tarifas XLSX'));
     await accepted('pptx', editor, 'portabilidad.pptx', await F.buildPptx(), '', meta('Portabilidad PPTX'));
     await accepted('csv', editor, 'sla.csv', F.csvFile(), 'text/csv', meta('SLA CSV'));
     await accepted('txt', editor, 'cierre.txt', F.txtFile(), 'text/plain', meta('Cierre TXT'));
     await accepted('md', editor, 'cancelacion.md', F.markdownFile(), 'text/markdown', meta('Cancelación MD'));
     await accepted('html', editor, 'faq.html', F.htmlWithScript(), 'text/html', meta('FAQ HTML'));
-    await accepted('secret', editor, 'interno.docx', await F.buildDocx(), '', meta('Solo supervisores', { allowedRoles: ['SUPERVISOR'] }));
+    await accepted('secret', editor, 'interno.docx', await F.buildDocx({ marker }), '', meta('Solo supervisores', { allowedRoles: ['SUPERVISOR'] }));
 
     expect(doc.pdf.sha256).toBe(createHash('sha256').update(pdf).digest('hex'));
     const [sf] = await q(`SELECT * FROM knowledge.knowledge_source_files WHERE id = $1`, [doc.pdf.sourceFileId]);
@@ -304,7 +305,11 @@ describe.skipIf(!AV_PORT)('Fase 6 — pipeline documental (API, worker, base y C
   });
 
   it('ACL cruzada en la recuperación: el agente no obtiene documentos solo de supervisores', async () => {
-    const term = 'bloquear tarjeta perdida identidad titular';
+    // La base de pruebas es persistente y acumula copias casi idénticas de estos documentos. Con términos
+    // genéricos, la fusión RRF favorece a las copias viejas (puntúan en las ramas léxica y vectorial) y las
+    // de esta corrida pueden quedar fuera del top-N. El marcador único solo coincide léxicamente con los
+    // documentos de esta ejecución, así que la prueba mide la ACL y no el orden entre duplicados.
+    const term = marker;
     const asSup = await api(approver).get(`/api/v1/knowledge/search?q=${encodeURIComponent(term)}&channelType=WHATSAPP&limit=20`);
     expect(asSup.status).toBe(200);
     expect(asSup.body.embeddingIsProduction).toBe(false);
