@@ -23,6 +23,7 @@ import {
 import { can } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { NotificationBell } from './NotificationBell';
+import { ConnectionIndicator, RealtimeProvider } from '../realtime/RealtimeContext';
 import { humanize } from '../i18n/labels';
 
 interface NavItem {
@@ -75,7 +76,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
 ];
 
 export function WorkspaceLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, token } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -183,6 +184,7 @@ export function WorkspaceLayout() {
   );
 
   return (
+    <RealtimeProvider token={token}>
     <div className="flex min-h-screen bg-slate-50">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
@@ -207,8 +209,8 @@ export function WorkspaceLayout() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="font-medium text-slate-800">Conectado</span>
+              {/* Fase 9: estado REAL de la conexión en tiempo real (antes era un indicador fijo) */}
+              <ConnectionIndicator />
               <span className="hidden text-slate-400 sm:inline">•</span>
               <span className="hidden text-slate-500 sm:inline">Zona horaria: {user?.timezone}</span>
             </div>
@@ -233,5 +235,6 @@ export function WorkspaceLayout() {
         </main>
       </div>
     </div>
+    </RealtimeProvider>
   );
 }

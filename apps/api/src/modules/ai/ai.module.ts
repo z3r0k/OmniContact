@@ -10,6 +10,7 @@ import {
   Module,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -38,6 +39,8 @@ import {
   toNum,
 } from '../../ai/provider-gate';
 import { AiAdminController, AiAdminService } from './ai-admin';
+import { AcwController, AcwService } from './acw';
+import { copilotAdvisories } from '../../ai/copilot-advisories';
 import { checkChannelDraft, resolveChannelAgent } from '../../channels/channel-agents';
 import { aggregate, AnswerLike, CaseResult, loadGoldenSet, reproducibleView, scoreCase } from '../../ai/evaluation';
 
@@ -80,13 +83,13 @@ const rejectSchema = z.object({
   reason: z.string().min(3),
 });
 
-const acwSchema = z.object({
-  conversationId: z.string().uuid(),
-  humanFinalSummary: z.string().optional(),
-  finalDisposition: z.string().optional(),
-  approvalStatus: z.enum(['DRAFT', 'ACCEPTED', 'EDITED_ACCEPTED', 'REJECTED']).default('DRAFT'),
-  /** Duración real medida por el escritorio del asesor (segundos). */
-  acwDurationSec: z.number().int().min(0).max(36_000).optional(),
+
+/** Fase 9: retroalimentación del asesor sobre una sugerencia del copiloto. */
+const copilotFeedbackSchema = z.object({
+  verdict: z.enum(['ACCURATE', 'EDITED_MINOR', 'EDITED_MAJOR', 'INACCURATE', 'HALLUCINATION', 'WRONG_CITATION', 'POLICY_VIOLATION']),
+  rating: z.number().int().min(1).max(5).optional(),
+  insertedIntoComposer: z.boolean().default(false),
+  notes: z.string().trim().max(1000).optional(),
 });
 
 const killSwitchSchema = z.object({
@@ -619,6 +622,55 @@ export class AiService {
   }
 
   /**
+   * Fase 9: sugerencia del copiloto para el escritorio. Nunca se envía: `delivery` indica que el texto
+   * solo puede insertarse en el editor del asesor. Se añaden advertencias (vigencia de fuentes, abstención,
+   * riesgo, citas descartadas) y una lista de verificación previa al envío humano.
+   */
+  async copilotSuggest(user: AuthUser, body: z.infer<typeof answerSchema>) {
+    const res = await this.generateGroundedAnswer(user, { ...body, attemptAutoSend: false }, 'COPILOT');
+    if (res.fallback || !('contract' in res) || !res.contract) {
+      return { ...res, copilot: { delivery: 'NONE', autoSend: false, insertable: false, warnings: [{ code: 'AI_UNAVAILABLE', severity: 'HIGH', detail: 'La IA no está disponible' }], checklist: [] } };
+    }
+    const c = res.contract;
+    const abstained = Boolean((res.interaction as { abstained?: boolean } | null)?.abstained);
+    const adv = copilotAdvisories({
+      sources: c.sources.map((x) => ({ sourceLabel: x.sourceLabel, title: x.title, validFrom: x.validFrom, validTo: x.validTo, verification: String(x.verification ?? '') })),
+      discardedCitations: c.discardedCitations.length,
+      abstained,
+      riskLevel: c.riskLevel ?? null,
+      humanApprovalRequired: c.approval.humanApprovalRequired,
+      blockReasons: c.blockReasons.map(String),
+      hasDraft: Boolean(c.draft),
+    });
+    return { ...res, copilot: { delivery: 'INSERT_INTO_COMPOSER_ONLY', autoSend: false, ...adv } };
+  }
+
+  /** Fase 9: el asesor califica la sugerencia (y si la insertó en su editor). No altera la interacción. */
+  async copilotFeedback(user: AuthUser, interactionId: string, body: z.infer<typeof copilotFeedbackSchema>) {
+    return this.db.withTenantTx(
+      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
+      async (client) => {
+        const i = await client.query<{ conversation_id: string | null }>(
+          `SELECT conversation_id FROM ai.ai_interactions WHERE id = $1`, [interactionId],
+        );
+        if (!i.rows[0]?.conversation_id) throw new NotFoundException('Sugerencia no encontrada');
+        await this.assertConversationScope(client, user, i.rows[0].conversation_id);
+        const r = await client.query(
+          `INSERT INTO ai.ai_feedback (tenant_id, ai_interaction_id, submitted_by_user_id, feedback_source, rating, verdict, notes)
+           VALUES ($1, $2, $3, 'AGENT', $4, $5, $6) RETURNING id, verdict, rating, created_at`,
+          [user.tenantId, interactionId, user.userId, body.rating ?? null, body.verdict, body.notes ?? null],
+        );
+        await client.query(
+          `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, correlation_id)
+           VALUES ($1, 'USER', $2, 'COPILOT_FEEDBACK', 'ai.ai_interactions', $3, $4::jsonb, $5)`,
+          [user.tenantId, user.userId, interactionId, JSON.stringify({ verdict: body.verdict, rating: body.rating ?? null, insertedIntoComposer: body.insertedIntoComposer }), user.correlationId],
+        );
+        return { ...r.rows[0], insertedIntoComposer: body.insertedIntoComposer };
+      },
+    );
+  }
+
+  /**
    * Golden Set por el orquestador real. Las interacciones quedan con origen SYNTHETIC_DEV y etiqueta
    * GOLDEN_SET (fuera de los KPIs operativos). Métricas y resultados por caso se guardan en ai_evaluation_runs/results.
    */
@@ -752,92 +804,6 @@ export class AiService {
     );
   }
 
-  /**
-   * ACW: el borrador se construye SOLO con hechos del timeline (extractivo), sin inventar
-   * compromisos ni validaciones. El asesor edita/acepta/rechaza; se conservan borrador y versión final.
-   */
-  async upsertAcw(user: AuthUser, body: z.infer<typeof acwSchema>) {
-    return this.db.withTenantTx(
-      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
-      async (client) => {
-        await this.assertConversationScope(client, user, body.conversationId);
-        const conv = await client.query<{ detected_intent: string | null; status: string; channel_type: string }>(
-          `SELECT detected_intent, status::text, channel_type::text FROM conversation.conversations WHERE id = $1`,
-          [body.conversationId],
-        );
-        if (!conv.rows[0]) throw new NotFoundException(`Conversación ${body.conversationId} no encontrada`);
-
-        const msgs = await client.query<{ direction: string; body_text: string | null }>(
-          `SELECT direction::text, body_text FROM conversation.messages
-           WHERE conversation_id = $1 AND direction IN ('INBOUND','OUTBOUND') ORDER BY sent_at ASC`,
-          [body.conversationId],
-        );
-        const wi = await client.query<{ title: string; status: string }>(
-          `SELECT title, status::text FROM cases.work_items WHERE conversation_id = $1 AND status NOT IN ('RESOLVED','CLOSED','CANCELLED')`,
-          [body.conversationId],
-        );
-        const inbound = msgs.rows.filter((m) => m.direction === 'INBOUND');
-        const outbound = msgs.rows.filter((m) => m.direction === 'OUTBOUND');
-        const firstAsk = inbound[0]?.body_text?.slice(0, 200) ?? 'sin mensajes del cliente registrados';
-        const lastReply = outbound[outbound.length - 1]?.body_text?.slice(0, 200) ?? 'sin respuesta registrada';
-        const c = conv.rows[0];
-        const draft = [
-          `Canal: ${c.channel_type}. Motivo detectado: ${c.detected_intent ?? 'no clasificado'}. Estado: ${c.status}.`,
-          `El cliente consultó: "${firstAsk}".`,
-          `Última respuesta del asesor: "${lastReply}".`,
-          `Mensajes: ${inbound.length} del cliente y ${outbound.length} del asesor.`,
-          wi.rows.length > 0
-            ? `Tareas pendientes: ${wi.rows.map((w) => w.title).join('; ')}.`
-            : 'No hay tareas de seguimiento pendientes.',
-        ].join(' ');
-        const followupTasks = wi.rows.map((w) => ({ title: w.title, status: w.status, source: 'WORK_ITEM' }));
-
-        const res = await client.query(
-          `INSERT INTO ai.acw_records (
-             tenant_id, conversation_id, agent_user_id, ai_draft_summary, human_final_summary,
-             suggested_disposition, final_disposition, approval_status, followup_tasks_json,
-             acw_completed_at, acw_duration_sec
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
-                     CASE WHEN $8 = 'DRAFT' THEN NULL ELSE now() END, $10)
-           ON CONFLICT (tenant_id, conversation_id) DO UPDATE SET
-             human_final_summary = COALESCE(EXCLUDED.human_final_summary, ai.acw_records.human_final_summary),
-             final_disposition = COALESCE(EXCLUDED.final_disposition, ai.acw_records.final_disposition),
-             approval_status = EXCLUDED.approval_status,
-             acw_completed_at = CASE WHEN EXCLUDED.approval_status = 'DRAFT' THEN ai.acw_records.acw_completed_at ELSE now() END,
-             acw_duration_sec = COALESCE(EXCLUDED.acw_duration_sec, ai.acw_records.acw_duration_sec),
-             updated_at = now()
-           RETURNING *`,
-          [
-            user.tenantId,
-            body.conversationId,
-            user.userId,
-            draft,
-            body.humanFinalSummary ?? null,
-            c.detected_intent ?? 'SIN_CLASIFICAR',
-            body.finalDisposition ?? null,
-            body.approvalStatus,
-            JSON.stringify(followupTasks),
-            body.acwDurationSec ?? null,
-          ],
-        );
-        if (body.approvalStatus !== 'DRAFT') {
-          await client.query(
-            `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, correlation_id)
-             VALUES ($1, 'USER', $2, $3, 'ai.acw_records', $4, $5::jsonb, $6)`,
-            [
-              user.tenantId,
-              user.userId,
-              body.approvalStatus === 'REJECTED' ? 'ACW_REJECTED' : 'ACW_APPROVED',
-              res.rows[0].id,
-              JSON.stringify({ approvalStatus: body.approvalStatus, edited: body.approvalStatus === 'EDITED_ACCEPTED' }),
-              user.correlationId,
-            ],
-          );
-        }
-        return { ...res.rows[0], engineMode: 'ACW_EXTRACTIVO_SIN_LLM' };
-      },
-    );
-  }
 
   async listAgentsAndRouting(user: AuthUser) {
     return this.db.withTenantTx(
@@ -939,7 +905,16 @@ export class AiController {
   copilotSuggest(@CurrentUser() user: AuthUser, @Body() body: unknown) {
     const parsed = answerSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
-    return this.service.generateGroundedAnswer(user, { ...parsed.data, attemptAutoSend: false }, 'COPILOT');
+    return this.service.copilotSuggest(user, parsed.data);
+  }
+
+  @Post('ai/copilot/:interactionId/feedback')
+  @RequirePermissions(PERMISSIONS.INBOX_HANDLE)
+  @ApiOperation({ summary: 'Retroalimentación del asesor sobre una sugerencia del copiloto (sin efectos sobre el envío)' })
+  copilotFeedback(@CurrentUser() user: AuthUser, @Param('interactionId', ParseUUIDPipe) interactionId: string, @Body() body: unknown) {
+    const parsed = copilotFeedbackSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
+    return this.service.copilotFeedback(user, interactionId, parsed.data);
   }
 
   @Post('ai/answer/:id/approve')
@@ -954,15 +929,6 @@ export class AiController {
     const parsed = rejectSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
     return this.service.rejectAnswer(user, id, parsed.data.reason);
-  }
-
-  @Post('ai/acw/summarize')
-  @RequirePermissions(PERMISSIONS.INBOX_HANDLE)
-  @ApiOperation({ summary: 'Genera borrador ACW extractivo o confirma la versión final editada por el asesor' })
-  acw(@CurrentUser() user: AuthUser, @Body() body: unknown) {
-    const parsed = acwSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
-    return this.service.upsertAcw(user, parsed.data);
   }
 
   @Get('ai/agents')
@@ -997,8 +963,8 @@ export class AiController {
 }
 
 @Module({
-  controllers: [AiController, AiAdminController],
-  providers: [AiService, AiAdminService],
+  controllers: [AiController, AiAdminController, AcwController],
+  providers: [AiService, AiAdminService, AcwService],
   exports: [AiService],
 })
 export class AiModule {}

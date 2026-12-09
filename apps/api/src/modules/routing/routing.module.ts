@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
   Inject,
@@ -12,7 +13,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { PoolClient } from 'pg';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../../auth/auth.guard';
 import { AuthUser, CurrentUser } from '../../auth/auth.types';
@@ -20,33 +20,36 @@ import { PERMISSIONS, RequirePermissions } from '../../auth/permissions';
 import { DatabaseService } from '../../database/database.service';
 import { enqueueDomainEvent } from '../../messaging/domain-events';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { EvaluatedCandidate, evaluateCandidates, loadConversationForRouting, loadPublishedPolicy, loadQueue } from '../../routing/candidates';
+import { configSha256, overrideBlockers, rankEligible, ROUTING_ENGINE_ID } from '../../routing/hard-rules';
 
 /**
- * M13 Colas/presencia + M14 Smart Routing (Blueprint §8).
+ * M13 Colas/presencia + M14 Smart Routing (Blueprint §8) — Fase 9.
  *
- * Etapa 1 — reglas duras no negociables: membresía activa en la cola, presencia
- * enrutable, capacidad disponible, capacidad por canal y skills certificadas
- * requeridas por la cola.
- * Etapa 2 — puntaje explicable SOLO entre elegibles con variables permitidas
- * (carga y nivel de skill). No se usan atributos personales, sentimiento ni
- * desempeño histórico sin ajuste (§8.1). Si no hay elegibles: fallback
- * determinista a cola (QUEUED) registrando el motivo.
+ * Etapa 1 — reglas duras (src/routing/hard-rules.ts): membresía en la organización, permiso de atención,
+ * membresía de cola, canal, idioma, skill certificada, presencia, capacidad (carga EN VIVO), turno,
+ * privacidad y jurisdicción. Configurables por versión de política solo donde el Blueprint lo permite;
+ * las obligatorias no se pueden relajar.
+ * Etapa 2 — puntaje explicable SOLO entre elegibles con variables permitidas (holgura de capacidad y nivel
+ * de skill). Sin atributos personales, sin sentimiento, sin desempeño histórico, SIN ML (no aprobado).
+ * Fallback determinista a cola; desbordamiento por SLA a overflow_queue_id. Modo sombra: calcula y
+ * registra sin asignar, también con una versión de política no publicada.
+ * Concurrencia: las decisiones de una organización se serializan (candado transaccional) y la
+ * conversación se bloquea FOR UPDATE: dos decisiones simultáneas no asignan dos veces ni superan capacidad.
  */
-
-const ROUTING_MODEL_ID = 'RULES_HARD_FILTER_V1';
-const ALLOWED_FEATURES = ['capacity_headroom', 'skill_proficiency_avg'];
-const SCORE_WEIGHTS = { capacityHeadroom: 0.6, skillProficiency: 0.4 };
 
 const decideSchema = z.object({
   conversationId: z.string().uuid(),
   queueId: z.string().uuid().optional(),
   /** Modo sombra: calcula y registra la decisión sin asignar (Blueprint §8.3). */
   shadowMode: z.boolean().default(false),
+  /** Solo en modo sombra: evalúa una versión de política no publicada (borrador / sombra). */
+  policyVersionId: z.string().uuid().optional(),
 });
 
 const overrideSchema = z.object({
   newAgentId: z.string().uuid(),
-  reason: z.string().min(5, 'El motivo del cambio manual es obligatorio (mínimo 5 caracteres)'),
+  reason: z.string().trim().min(5, 'El motivo del cambio manual es obligatorio (mínimo 5 caracteres)'),
 });
 
 const presenceSchema = z.object({
@@ -56,18 +59,7 @@ const presenceSchema = z.object({
 
 const ROUTABLE_STATES = new Set(['AVAILABLE', 'BUSY']);
 const CAN_BE_ASSIGNED_FROM = new Set(['NEW', 'CLASSIFYING', 'BOT_ACTIVE', 'WAITING_HUMAN', 'QUEUED', 'TRANSFERRED', 'REOPENED']);
-const CAN_BE_QUEUED_FROM = new Set([
-  'NEW', 'CLASSIFYING', 'BOT_ACTIVE', 'WAITING_HUMAN', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_CUSTOMER', 'TRANSFERRED', 'REOPENED', 'FAILED',
-]);
-
-interface CandidateEval {
-  userId: string;
-  fullName: string;
-  eligible: boolean;
-  exclusionReasons: string[];
-  score: number | null;
-  contributions: Record<string, number>;
-}
+const ACTIVELY_HANDLED = new Set(['ASSIGNED', 'IN_PROGRESS', 'PENDING_CUSTOMER']);
 
 @Injectable()
 export class RoutingService {
@@ -76,121 +68,44 @@ export class RoutingService {
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
   ) {}
 
-  /** Evalúa a todos los miembros de la cola contra las reglas duras y calcula puntaje explicable. */
-  async evaluateCandidates(client: PoolClient, queueId: string, channelType: string): Promise<CandidateEval[]> {
-    const queue = await client.query<{ required_skill_ids: string[] | null }>(
-      `SELECT required_skill_ids FROM workforce.queues WHERE id = $1 AND is_active = true`,
-      [queueId],
-    );
-    if (!queue.rows[0]) throw new NotFoundException('La cola indicada no existe o está inactiva');
-    const required = queue.rows[0].required_skill_ids ?? [];
-
-    const members = await client.query<{
-      user_id: string;
-      full_name: string;
-      membership_status: string;
-      max_concurrent_chats: number | null;
-      max_concurrent_emails: number | null;
-      max_concurrent_calls: number | null;
-      presence_state: string | null;
-      is_routable: boolean | null;
-      used_capacity_score: string | null;
-      max_capacity_score: string | null;
-      certified_skill_ids: string[] | null;
-      avg_proficiency: string | null;
-    }>(
-      `SELECT qm.user_id, u.full_name, m.membership_status,
-              qm.max_concurrent_chats, qm.max_concurrent_emails, qm.max_concurrent_calls,
-              snap.presence_state, snap.is_routable, snap.used_capacity_score, snap.max_capacity_score,
-              sk.certified_skill_ids, sk.avg_proficiency
-       FROM workforce.queue_members qm
-       JOIN iam.user_tenant_memberships m ON m.tenant_id = qm.tenant_id AND m.user_id = qm.user_id
-       JOIN iam.users u ON u.id = qm.user_id
-       LEFT JOIN LATERAL (
-         SELECT s.presence_state, s.is_routable, s.used_capacity_score, s.max_capacity_score
-         FROM workforce.agent_capacity_snapshots s
-         WHERE s.tenant_id = qm.tenant_id AND s.user_id = qm.user_id
-         ORDER BY s.captured_at DESC LIMIT 1
-       ) snap ON true
-       LEFT JOIN LATERAL (
-         SELECT array_agg(us.skill_id) FILTER (WHERE us.is_certified AND (us.certified_until IS NULL OR us.certified_until > now())) AS certified_skill_ids,
-                avg(us.proficiency_level) FILTER (WHERE us.skill_id = ANY($2::uuid[])) AS avg_proficiency
-         FROM workforce.user_skills us
-         WHERE us.tenant_id = qm.tenant_id AND us.user_id = qm.user_id
-       ) sk ON true
-       WHERE qm.queue_id = $1 AND qm.is_active = true`,
-      [queueId, required],
-    );
-
-    return members.rows.map((r) => {
-      const reasons: string[] = [];
-      if (r.membership_status !== 'ACTIVE') reasons.push('MEMBRESIA_INACTIVA');
-      if (!r.presence_state) reasons.push('SIN_REGISTRO_DE_PRESENCIA');
-      else if (!ROUTABLE_STATES.has(r.presence_state) || r.is_routable === false) reasons.push(`NO_DISPONIBLE_${r.presence_state}`);
-      const used = Number(r.used_capacity_score ?? 0);
-      const max = Number(r.max_capacity_score ?? 0);
-      if (r.presence_state && max > 0 && used >= max) reasons.push('CAPACIDAD_COMPLETA');
-      const channelCap =
-        channelType === 'TELEPHONY' || channelType === 'VOICEBOT'
-          ? r.max_concurrent_calls
-          : channelType === 'EMAIL'
-            ? r.max_concurrent_emails
-            : r.max_concurrent_chats;
-      if (channelCap !== null && channelCap <= 0) reasons.push(`SIN_CAPACIDAD_PARA_${channelType}`);
-      const certified = new Set(r.certified_skill_ids ?? []);
-      const missing = required.filter((id) => !certified.has(id));
-      if (missing.length > 0) reasons.push(`FALTA_SKILL_CERTIFICADA(${missing.length})`);
-
-      const eligible = reasons.length === 0;
-      const headroom = max > 0 ? Math.max(0, 1 - used / max) : 0;
-      const proficiency = r.avg_proficiency ? Number(r.avg_proficiency) / 5 : required.length === 0 ? 1 : 0;
-      const contributions = {
-        capacity_headroom: Number((headroom * SCORE_WEIGHTS.capacityHeadroom).toFixed(4)),
-        skill_proficiency_avg: Number((proficiency * SCORE_WEIGHTS.skillProficiency).toFixed(4)),
-      };
-      return {
-        userId: r.user_id,
-        fullName: r.full_name,
-        eligible,
-        exclusionReasons: reasons,
-        score: eligible ? Number((contributions.capacity_headroom + contributions.skill_proficiency_avg).toFixed(4)) : null,
-        contributions,
-      };
-    });
-  }
-
   async decide(user: AuthUser, body: z.infer<typeof decideSchema>) {
+    if (body.policyVersionId && !body.shadowMode) {
+      throw new BadRequestException('Una versión de política no publicada solo puede evaluarse en modo sombra');
+    }
     const started = Date.now();
     const result = await this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
       async (client) => {
-        const conv = await client.query<{ id: string; status: string; channel_type: string; queue_id: string | null }>(
-          `SELECT id, status::text, channel_type::text, queue_id FROM conversation.conversations WHERE id = $1`,
-          [body.conversationId],
-        );
-        if (!conv.rows[0]) throw new NotFoundException(`Conversación ${body.conversationId} no encontrada`);
-        const c = conv.rows[0];
-        if (!body.shadowMode && !CAN_BE_ASSIGNED_FROM.has(c.status) && !CAN_BE_QUEUED_FROM.has(c.status)) {
-          throw new BadRequestException(`La conversación está en estado ${c.status} y no puede enrutarse`);
+        // Serializa decisiones de la organización: la carga se recalcula en vivo y nadie la ve a medias
+        if (!body.shadowMode) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('routing:' || $1, 0))`, [user.tenantId]);
+        const c = await loadConversationForRouting(client, body.conversationId, !body.shadowMode);
+        if (!body.shadowMode) {
+          if (c.assigned_user_id && ACTIVELY_HANDLED.has(c.status)) {
+            throw new ConflictException('La conversación ya está asignada y en atención; use transferencia u override con motivo');
+          }
+          if (!CAN_BE_ASSIGNED_FROM.has(c.status) && c.status !== 'FAILED') {
+            throw new BadRequestException(`La conversación está en estado ${c.status} y no puede enrutarse`);
+          }
         }
 
-        const policy = await client.query<{ id: string }>(
-          `SELECT id FROM routing.routing_policy_versions
-           WHERE status = 'PUBLISHED' ORDER BY published_at DESC NULLS LAST, version_number DESC LIMIT 1`,
-        );
-        if (!policy.rows[0]) {
-          throw new BadRequestException('No hay una política de enrutamiento publicada en esta organización');
+        const policy = await loadPublishedPolicy(client, body.policyVersionId);
+        if (!policy) {
+          throw new BadRequestException(body.policyVersionId ? 'Versión de política no encontrada' : 'No hay una política de enrutamiento publicada en esta organización');
         }
+        const cfg = policy.config;
 
         // Colas candidatas: la indicada, la actual o las activas que atienden el canal (por prioridad).
         const queueIds: string[] = [];
-        if (body.queueId) queueIds.push(body.queueId);
-        else if (c.queue_id) queueIds.push(c.queue_id);
+        if (body.queueId) {
+          const q = await loadQueue(client, body.queueId, c.channel_type);
+          if (!q.facts.servesChannel) throw new BadRequestException(`La cola indicada no atiende el canal ${c.channel_type}`);
+          queueIds.push(body.queueId);
+        } else if (c.queue_id) queueIds.push(c.queue_id);
         else {
           const qs = await client.query<{ id: string }>(
             `SELECT id FROM workforce.queues
              WHERE is_active = true AND $1::channel.channel_type = ANY(channel_types)
-             ORDER BY priority_weight DESC NULLS LAST, name LIMIT 5`,
+             ORDER BY priority_weight DESC NULLS LAST, name, id LIMIT 5`,
             [c.channel_type],
           );
           queueIds.push(...qs.rows.map((q) => q.id));
@@ -200,48 +115,60 @@ export class RoutingService {
         }
 
         let selectedQueue = queueIds[0];
-        let candidates: CandidateEval[] = [];
+        let candidates: EvaluatedCandidate[] = [];
         for (const qid of queueIds) {
-          const evals = await this.evaluateCandidates(client, qid, c.channel_type);
-          if (candidates.length === 0) {
-            candidates = evals;
-            selectedQueue = qid;
-          }
-          if (evals.some((e) => e.eligible)) {
-            candidates = evals;
-            selectedQueue = qid;
-            break;
+          const evals = await evaluateCandidates(client, c, qid, cfg);
+          if (candidates.length === 0) { candidates = evals; selectedQueue = qid; }
+          if (evals.some((e) => e.eligible)) { candidates = evals; selectedQueue = qid; break; }
+        }
+
+        // SLA: sin elegibles y espera superada → desbordamiento determinista a la cola de overflow
+        let overflowFrom: string | null = null;
+        const reasonExtra: string[] = [];
+        if (!candidates.some((e) => e.eligible) && cfg.slaOverflow) {
+          const q = await loadQueue(client, selectedQueue, c.channel_type);
+          if (q.max_wait_sec && c.waited_sec > q.max_wait_sec) {
+            reasonExtra.push('SLA_MAX_WAIT_EXCEEDED');
+            if (q.overflow_queue_id) {
+              const ovQ = await loadQueue(client, q.overflow_queue_id, c.channel_type);
+              if (ovQ.facts.servesChannel) {
+                overflowFrom = selectedQueue;
+                selectedQueue = q.overflow_queue_id;
+                candidates = await evaluateCandidates(client, c, selectedQueue, cfg);
+                reasonExtra.push('SLA_OVERFLOW_QUEUE');
+              } else reasonExtra.push('OVERFLOW_QUEUE_DOES_NOT_SERVE_CHANNEL');
+            } else reasonExtra.push('NO_OVERFLOW_QUEUE_CONFIGURED');
           }
         }
 
-        const eligible = candidates.filter((e) => e.eligible).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+        const eligible = rankEligible(candidates);
         const winner = eligible[0] ?? null;
         const fallbackUsed = !winner;
         const reasonCodes = winner
           ? ['HARD_RULES_PASSED', `ELIGIBLE_${eligible.length}_OF_${candidates.length}`, 'HIGHEST_EXPLAINABLE_SCORE']
           : ['NO_ELIGIBLE_AGENT', 'DETERMINISTIC_QUEUE_FALLBACK'];
+        reasonCodes.push(...reasonExtra);
+        if (candidates.some((x) => x.ruleResults.some((r) => r.rule === 'LANGUAGE' && r.detail.endsWith('_SIN_MAPA_EN_POLITICA')))) {
+          reasonCodes.push('LANGUAGE_RULE_NOT_CONFIGURED_IN_POLICY');
+        }
+        if (policy.declaredModelId && policy.declaredModelId !== ROUTING_ENGINE_ID) reasonCodes.push('POLICY_DECLARED_MODEL_NOT_ENABLED');
+        reasonCodes.push(...policy.warnings.map((w) => `POLICY_WARNING_${w}`));
 
+        const policyConfig = { ...cfg, policyStatus: policy.status, declaredModelId: policy.declaredModelId, engine: ROUTING_ENGINE_ID };
         const decision = await client.query<{ id: string }>(
           `INSERT INTO routing.routing_decisions (
              tenant_id, conversation_id, policy_version_id, selected_queue_id, selected_agent_id,
              model_id, model_version, winning_score, allowed_features_used, reason_codes,
-             fallback_used, fallback_reason, is_shadow_evaluation, latency_ms
-           ) VALUES ($1, $2, $3, $4, $5, $6, '1.0', $7, $8::jsonb, $9::text[], $10, $11, $12, $13)
+             fallback_used, fallback_reason, is_shadow_evaluation, latency_ms,
+             policy_config, policy_config_sha256, overflow_from_queue_id, waited_sec_at_decision
+           ) VALUES ($1, $2, $3, $4, $5, $6, '2.0', $7, $8::jsonb, $9::text[], $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
            RETURNING *`,
           [
-            user.tenantId,
-            c.id,
-            policy.rows[0].id,
-            selectedQueue,
-            winner?.userId ?? null,
-            ROUTING_MODEL_ID,
-            winner?.score ?? null,
-            JSON.stringify({ features: ALLOWED_FEATURES, weights: SCORE_WEIGHTS }),
-            reasonCodes,
-            fallbackUsed,
+            user.tenantId, c.id, policy.id, selectedQueue, winner?.userId ?? null, ROUTING_ENGINE_ID, winner?.score ?? null,
+            JSON.stringify({ features: ['capacity_headroom', 'skill_proficiency_avg'], weights: cfg.scoringWeights }),
+            reasonCodes, fallbackUsed,
             fallbackUsed ? 'Ningún asesor cumple las reglas duras; la conversación queda en cola' : null,
-            body.shadowMode,
-            Date.now() - started,
+            body.shadowMode, Date.now() - started, JSON.stringify(policyConfig), configSha256(cfg), overflowFrom, c.waited_sec,
           ],
         );
 
@@ -249,18 +176,10 @@ export class RoutingService {
           await client.query(
             `INSERT INTO routing.routing_candidates (
                tenant_id, routing_decision_id, candidate_user_id, candidate_queue_id,
-               is_eligible, exclusion_reasons, predicted_score, feature_contributions
-             ) VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8::jsonb)`,
-            [
-              user.tenantId,
-              decision.rows[0].id,
-              cand.userId,
-              selectedQueue,
-              cand.eligible,
-              cand.exclusionReasons,
-              cand.score,
-              JSON.stringify(cand.contributions),
-            ],
+               is_eligible, exclusion_reasons, predicted_score, feature_contributions, rule_results
+             ) VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8::jsonb, $9::jsonb)`,
+            [user.tenantId, decision.rows[0].id, cand.userId, selectedQueue, cand.eligible, cand.exclusionReasons, cand.score,
+              JSON.stringify(cand.contributions), JSON.stringify(cand.ruleResults)],
           );
         }
 
@@ -275,11 +194,10 @@ export class RoutingService {
               [c.id, winner.userId, selectedQueue],
             );
             conversationStatus = upd.rows[0].status;
-          } else if (CAN_BE_QUEUED_FROM.has(c.status)) {
+          } else {
             const upd = await client.query<{ status: string }>(
               `UPDATE conversation.conversations
-               SET queue_id = $2, assigned_user_id = NULL,
-                   status = CASE WHEN status = 'QUEUED' THEN status ELSE 'QUEUED' END
+               SET queue_id = $2, assigned_user_id = NULL, status = 'QUEUED'
                WHERE id = $1 RETURNING status::text`,
               [c.id, selectedQueue],
             );
@@ -289,19 +207,12 @@ export class RoutingService {
 
         await client.query(
           `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, correlation_id)
-           VALUES ($1, 'USER', $2, 'ROUTING_DECISION_MADE', 'routing.routing_decisions', $3, $4::jsonb, $5)`,
+           VALUES ($1, 'USER', $2, $3, 'routing.routing_decisions', $4, $5::jsonb, $6)`,
           [
-            user.tenantId,
-            user.userId,
-            decision.rows[0].id,
+            user.tenantId, user.userId, body.shadowMode ? 'ROUTING_SHADOW_EVALUATION' : 'ROUTING_DECISION_MADE', decision.rows[0].id,
             JSON.stringify({
-              conversationId: c.id,
-              selectedQueueId: selectedQueue,
-              selectedAgentId: winner?.userId ?? null,
-              fallbackUsed,
-              shadowMode: body.shadowMode,
-              eligible: eligible.length,
-              evaluated: candidates.length,
+              conversationId: c.id, selectedQueueId: selectedQueue, selectedAgentId: winner?.userId ?? null, fallbackUsed,
+              shadowMode: body.shadowMode, policyVersionId: policy.id, eligible: eligible.length, evaluated: candidates.length, overflowFrom,
             }),
             user.correlationId,
           ],
@@ -322,7 +233,8 @@ export class RoutingService {
           decision: decision.rows[0],
           conversationStatus,
           selectedAgent: winner ? { userId: winner.userId, fullName: winner.fullName, score: winner.score } : null,
-          candidates,
+          candidates: candidates.map(({ usedCapacity: _u, ...x }) => x),
+          previousAgentId: body.shadowMode ? null : c.assigned_user_id,
         };
       },
     );
@@ -332,8 +244,16 @@ export class RoutingService {
         decisionId: result.decision.id,
         selectedAgentId: result.selectedAgent?.userId ?? null,
       });
+      await this.realtime.emitConversationEvent(user.tenantId, body.conversationId, result.selectedAgent ? 'conversation.assigned' : 'conversation.updated', {
+        status: result.conversationStatus, assignedUserId: result.selectedAgent?.userId ?? null, source: 'ROUTING',
+      });
+      const prev = result.previousAgentId;
+      if (prev && prev !== (result.selectedAgent?.userId ?? null)) {
+        await this.realtime.emitToUser(user.tenantId, prev, 'conversation.unassigned', { conversationId: body.conversationId, reason: 'ROUTING' });
+      }
     }
-    return result;
+    const { previousAgentId: _p, ...out } = result;
+    return out;
   }
 
   async getDecision(user: AuthUser, id: string) {
@@ -350,7 +270,7 @@ export class RoutingService {
         );
         if (!d.rows[0]) throw new NotFoundException(`Decisión de enrutamiento ${id} no encontrada`);
         const cands = await client.query(
-          `SELECT rc.candidate_user_id, u.full_name, rc.is_eligible, rc.exclusion_reasons, rc.predicted_score, rc.feature_contributions
+          `SELECT rc.candidate_user_id, u.full_name, rc.is_eligible, rc.exclusion_reasons, rc.predicted_score, rc.feature_contributions, rc.rule_results
            FROM routing.routing_candidates rc JOIN iam.users u ON u.id = rc.candidate_user_id
            WHERE rc.routing_decision_id = $1 ORDER BY rc.is_eligible DESC, rc.predicted_score DESC NULLS LAST`,
           [id],
@@ -366,31 +286,55 @@ export class RoutingService {
     );
   }
 
-  async override(user: AuthUser, decisionId: string, body: z.infer<typeof overrideSchema>) {
+  /** Decisiones de una conversación (las más recientes primero) para explicar la asignación en el escritorio. */
+  async listForConversation(user: AuthUser, conversationId: string) {
     return this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
       async (client) => {
-        const d = await client.query<{ conversation_id: string; selected_queue_id: string | null; channel_type: string }>(
-          `SELECT rd.conversation_id, rd.selected_queue_id, cv.channel_type::text
-           FROM routing.routing_decisions rd
-           JOIN conversation.conversations cv ON cv.tenant_id = rd.tenant_id AND cv.id = rd.conversation_id
-           WHERE rd.id = $1`,
+        const r = await client.query(
+          `SELECT rd.id, rd.decided_at, rd.is_shadow_evaluation, rd.fallback_used, rd.reason_codes, rd.winning_score,
+                  rd.model_id, rd.policy_version_id, rd.overflow_from_queue_id, q.name AS selected_queue_name, u.full_name AS selected_agent_name,
+                  (SELECT count(*) FROM routing.routing_candidates rc WHERE rc.routing_decision_id = rd.id)::int AS evaluated,
+                  (SELECT count(*) FROM routing.routing_candidates rc WHERE rc.routing_decision_id = rd.id AND rc.is_eligible)::int AS eligible,
+                  (SELECT json_agg(json_build_object('by', ou.full_name, 'reason', ro.override_reason, 'at', ro.overridden_at) ORDER BY ro.overridden_at)
+                     FROM routing.routing_overrides ro JOIN iam.users ou ON ou.id = ro.override_by_user_id WHERE ro.routing_decision_id = rd.id) AS overrides
+             FROM routing.routing_decisions rd
+             LEFT JOIN workforce.queues q ON q.tenant_id = rd.tenant_id AND q.id = rd.selected_queue_id
+             LEFT JOIN iam.users u ON u.id = rd.selected_agent_id
+            WHERE rd.conversation_id = $1 ORDER BY rd.decided_at DESC LIMIT 20`,
+          [conversationId],
+        );
+        return { items: r.rows };
+      },
+    );
+  }
+
+  async override(user: AuthUser, decisionId: string, body: z.infer<typeof overrideSchema>) {
+    const res = await this.db.withTenantTx(
+      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
+      async (client) => {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('routing:' || $1, 0))`, [user.tenantId]);
+        const d = await client.query<{ conversation_id: string; selected_queue_id: string | null; policy_version_id: string; is_shadow_evaluation: boolean }>(
+          `SELECT conversation_id, selected_queue_id, policy_version_id, is_shadow_evaluation FROM routing.routing_decisions WHERE id = $1`,
           [decisionId],
         );
         if (!d.rows[0]) throw new NotFoundException(`Decisión de enrutamiento ${decisionId} no encontrada`);
-        const { conversation_id, selected_queue_id, channel_type } = d.rows[0];
+        if (d.rows[0].is_shadow_evaluation) throw new BadRequestException('Una evaluación en modo sombra no admite override');
+        const { conversation_id, selected_queue_id } = d.rows[0];
+        const conv = await loadConversationForRouting(client, conversation_id, true);
+        if (['RESOLVED', 'CLOSED', 'ABANDONED'].includes(conv.status)) throw new ConflictException(`La conversación está ${conv.status}`);
+        const policy = await loadPublishedPolicy(client, d.rows[0].policy_version_id);
+        if (!policy) throw new BadRequestException('La versión de política de la decisión ya no existe');
 
-        if (selected_queue_id) {
-          const evals = await this.evaluateCandidates(client, selected_queue_id, channel_type);
-          const target = evals.find((e) => e.userId === body.newAgentId);
-          if (!target) throw new BadRequestException('El asesor elegido no es miembro de la cola de esta conversación');
-          // §8.3: el override puede saltar disponibilidad/capacidad con motivo, pero NUNCA la skill requerida.
-          if (target.exclusionReasons.some((r) => r.startsWith('FALTA_SKILL') || r === 'MEMBRESIA_INACTIVA')) {
-            throw new BadRequestException(
-              `No se puede asignar: el asesor no cumple una regla dura (${target.exclusionReasons.join(', ')})`,
-            );
-          }
+        const [target] = await evaluateCandidates(client, conv, selected_queue_id, policy.config, [body.newAgentId]);
+        if (!target) throw new BadRequestException('El asesor elegido no existe');
+        // §8.3: el override puede saltar disponibilidad/capacidad con motivo, NUNCA las demás reglas duras.
+        const blockers = overrideBlockers(target.ruleResults);
+        if (blockers.length) {
+          throw new BadRequestException(`No se puede asignar: el asesor no cumple reglas duras (${blockers.map((b) => b.detail).join(', ')})`);
         }
+        const bypassed = target.ruleResults.filter((r) => r.outcome === 'FAIL').map((r) => r.detail);
+        const previousAgentId = conv.assigned_user_id;
 
         const ov = await client.query(
           `INSERT INTO routing.routing_overrides (tenant_id, routing_decision_id, conversation_id, override_by_user_id, new_queue_id, new_agent_id, override_reason)
@@ -407,14 +351,23 @@ export class RoutingService {
         await client.query(
           `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after_redacted, reason, correlation_id)
            VALUES ($1, 'USER', $2, 'ROUTING_OVERRIDE', 'routing.routing_overrides', $3, $4::jsonb, $5, $6)`,
-          [user.tenantId, user.userId, ov.rows[0].id, JSON.stringify({ decisionId, newAgentId: body.newAgentId }), body.reason, user.correlationId],
+          [user.tenantId, user.userId, ov.rows[0].id, JSON.stringify({ decisionId, newAgentId: body.newAgentId, previousAgentId, bypassedRules: bypassed }), body.reason, user.correlationId],
         );
         await enqueueDomainEvent(client, user.tenantId, 'ConversationAssigned', conversation_id, {
           conversationId: conversation_id, assignedUserId: body.newAgentId, queueId: selected_queue_id ?? null, source: 'OVERRIDE', actorId: user.userId,
         });
-        return ov.rows[0];
+        return { ...ov.rows[0], bypassedRules: bypassed, previousAgentId };
       },
     );
+    await this.realtime.emitConversationEvent(user.tenantId, res.conversation_id, 'conversation.assigned', {
+      assignedUserId: body.newAgentId, source: 'OVERRIDE',
+    });
+    if (res.previousAgentId && res.previousAgentId !== body.newAgentId) {
+      await this.realtime.emitToUser(user.tenantId, res.previousAgentId, 'conversation.unassigned', {
+        conversationId: res.conversation_id, reason: 'OVERRIDE',
+      });
+    }
+    return res;
   }
 
   /** M13: el asesor registra su presencia; se recalcula su carga real desde las conversaciones abiertas. */
@@ -479,6 +432,13 @@ export class RoutingController {
   @ApiOperation({ summary: 'Detalle explicable: candidatos, exclusiones, puntaje y overrides' })
   get(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getDecision(user, id);
+  }
+
+  @Get('routing/conversations/:conversationId/decisions')
+  @RequirePermissions(PERMISSIONS.CONVERSATION_MONITOR, PERMISSIONS.ROUTING_OVERRIDE)
+  @ApiOperation({ summary: 'Historial explicable de decisiones de una conversación (supervisión)' })
+  listForConversation(@CurrentUser() user: AuthUser, @Param('conversationId') conversationId: string) {
+    return this.service.listForConversation(user, conversationId);
   }
 
   @Post('routing/decisions/:id/override')

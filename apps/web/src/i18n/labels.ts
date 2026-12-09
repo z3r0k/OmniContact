@@ -162,7 +162,24 @@ export function explainRoutingReason(reason: string): string {
   if (reason.startsWith('FALTA_SKILL_CERTIFICADA')) return 'No tiene la habilidad certificada que pide la cola';
   if (reason.startsWith('NO_DISPONIBLE_')) return `No está disponible (${humanize(reason.replace('NO_DISPONIBLE_', ''))})`;
   if (reason.startsWith('SIN_CAPACIDAD_PARA_')) return `No atiende ${humanize(reason.replace('SIN_CAPACIDAD_PARA_', ''))}`;
+  // Fase 9: reglas de idioma, privacidad, jurisdicción, turno y canal
+  if (reason.startsWith('FALTA_SKILL_IDIOMA_')) return `No tiene certificado el idioma de la conversación (${reason.replace('FALTA_SKILL_IDIOMA_', '')})`;
+  if (reason.startsWith('HABILITACION_INSUFICIENTE_')) return `No está habilitado para datos ${humanize(reason.replace('HABILITACION_INSUFICIENTE_', ''))}`;
+  if (reason.startsWith('JURISDICCION_NO_HABILITADA_')) return `No está habilitado para la jurisdicción ${reason.replace('JURISDICCION_NO_HABILITADA_', '')}`;
+  if (reason.startsWith('COLA_NO_ATIENDE_')) return `La cola no atiende ${humanize(reason.replace('COLA_NO_ATIENDE_', ''))}`;
+  if (reason.startsWith('ELIGIBLE_')) return `Aptos: ${reason.replace('ELIGIBLE_', '').replace('_OF_', ' de ')}`;
+  if (reason.startsWith('POLICY_WARNING_')) return `Aviso de la política: ${reason.replace('POLICY_WARNING_', '')}`;
   const map: Record<string, string> = {
+    SIN_PERMISO_ATENCION: 'No tiene permiso para atender conversaciones',
+    NO_ES_MIEMBRO_DE_LA_COLA: 'No pertenece a la cola',
+    FUERA_DE_TURNO_PUBLICADO: 'Está fuera de su turno publicado',
+    SIN_CAPACIDAD_CONFIGURADA: 'No tiene capacidad configurada',
+    SLA_MAX_WAIT_EXCEEDED: 'Se superó la espera máxima de la cola',
+    SLA_OVERFLOW_QUEUE: 'Se desbordó a la cola de respaldo',
+    NO_OVERFLOW_QUEUE_CONFIGURED: 'La cola no tiene cola de respaldo configurada',
+    OVERFLOW_QUEUE_DOES_NOT_SERVE_CHANNEL: 'La cola de respaldo no atiende este canal',
+    LANGUAGE_RULE_NOT_CONFIGURED_IN_POLICY: 'La política no define qué habilidad cubre este idioma (regla no evaluada)',
+    POLICY_DECLARED_MODEL_NOT_ENABLED: 'La política menciona un modelo que no está habilitado: se usaron solo reglas',
     SIN_REGISTRO_DE_PRESENCIA: 'No ha marcado su estado de disponibilidad',
     CAPACIDAD_COMPLETA: 'Ya tiene su carga máxima',
     MEMBRESIA_INACTIVA: 'Usuario inactivo',

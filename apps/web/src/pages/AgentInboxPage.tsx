@@ -16,6 +16,8 @@ import {
 import { apiFetch, can } from '../api/client';
 import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
+import { AcwPanel, AcwRecord, Contact360Panel, CopilotResult, CopilotSuggestion, Handoff, HandoffPanel } from './agent/DesktopPanels';
 import {
   CHANNEL_OPTIONS,
   CONVERSATION_STATUS_OPTIONS,
@@ -38,7 +40,20 @@ interface ConversationListItem {
   is_bot_handled: boolean;
   blocking_work_items: number;
   started_at: string;
+  /** Fase 9: segundos en espera (desde que entró a cola) y objetivo de SLA. */
+  waited_sec?: number;
+  sla_target_sec?: number | null;
 }
+
+const OPEN_STATUSES = new Set(['NEW', 'CLASSIFYING', 'BOT_ACTIVE', 'WAITING_HUMAN', 'QUEUED', 'TRANSFERRED', 'REOPENED']);
+/** Mismo criterio que el filtro del servidor: vencido > objetivo; en riesgo ≥ 80 %. */
+function slaState(item: ConversationListItem): 'BREACHED' | 'AT_RISK' | null {
+  if (!item.sla_target_sec || item.waited_sec == null || !OPEN_STATUSES.has(item.status)) return null;
+  if (item.waited_sec > item.sla_target_sec) return 'BREACHED';
+  if (item.waited_sec >= item.sla_target_sec * 0.8) return 'AT_RISK';
+  return null;
+}
+const PRIORITY_OPTIONS = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 
 interface AiInteraction {
   id: string;
@@ -93,13 +108,8 @@ interface ConversationDetail {
   messages: Array<{ id: string; direction: string; sender_type: string; content_type: string; body_text: string; sent_at: string }>;
   aiInteractions: AiInteraction[];
   workItems: Array<{ id: string; title: string; priority: string; is_blocking_closure: boolean; status: string }>;
-  acw: {
-    id: string;
-    ai_draft_summary: string;
-    human_final_summary: string | null;
-    final_disposition: string | null;
-    approval_status: string;
-  } | null;
+  acw: (AcwRecord & { final_disposition: string | null }) | null;
+  handoffs?: Handoff[];
   sentimentEvents: Array<{ id: string; sentiment_label: string; frustration_score: string | null; urgency_score: string | null; evidence_excerpt: string | null }>;
 }
 
@@ -135,12 +145,19 @@ export function AgentInboxPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [channelFilter, setChannelFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [queueFilter, setQueueFilter] = useState('');
+  const [slaFilter, setSlaFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [copilotQuery, setCopilotQuery] = useState('');
-  const [acwText, setAcwText] = useState('');
-  const [acwStartedAt, setAcwStartedAt] = useState<number | null>(null);
+  const [copilotResult, setCopilotResult] = useState<CopilotResult | null>(null);
+  const [show360, setShow360] = useState(false);
   const [presence, setPresence] = useState('');
+  const { status: rtStatus, browserOnline } = useRealtime();
+  const canHandle = can(user, 'conversation.inbox.handle');
+  const canRoute = can(user, 'conversation.inbox.handle', 'routing.decisions.override');
+  const canSee360 = can(user, 'crm.contacts.read');
   const [routing, setRouting] = useState<RoutingResult | null>(null);
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferQueue, setTransferQueue] = useState('');
@@ -150,15 +167,19 @@ export function AgentInboxPage() {
   const prevActive = useRef<string | null>(null);
 
   const listQuery = useQuery({
-    queryKey: ['conversations', statusFilter, channelFilter, search],
+    queryKey: ['conversations', statusFilter, channelFilter, search, priorityFilter, queueFilter, slaFilter],
     queryFn: () => {
       const qs = new URLSearchParams({ limit: '30' });
       if (statusFilter) qs.set('status', statusFilter);
       if (channelFilter) qs.set('channelType', channelFilter);
       if (search) qs.set('search', search);
+      if (priorityFilter) qs.set('priority', priorityFilter);
+      if (queueFilter) qs.set('queueId', queueFilter);
+      if (slaFilter) qs.set('sla', slaFilter);
       return apiFetch<{ items: ConversationListItem[]; total: number }>(`/api/v1/conversations?${qs.toString()}`);
     },
-    refetchInterval: 30_000,
+    // Fase 9: con tiempo real los cambios llegan por WebSocket; el sondeo queda como respaldo
+    refetchInterval: rtStatus === 'online' ? 120_000 : 30_000,
   });
 
   const activeId = selectedId ?? listQuery.data?.items[0]?.id ?? null;
@@ -169,8 +190,8 @@ export function AgentInboxPage() {
       setReplyText(readDraft(activeId));
       setRouting(null);
       setShowTransfer(false);
-      setAcwText('');
-      setAcwStartedAt(null);
+      setCopilotResult(null);
+      setShow360(false);
       prevActive.current = activeId;
     }
   }, [activeId]);
@@ -209,6 +230,19 @@ export function AgentInboxPage() {
     void qc.invalidateQueries({ queryKey: ['conversations'] });
   };
 
+  // Fase 9: si te quitan la conversación abierta (transferencia, override, reasignación), se avisa y se suelta
+  useRealtimeEvent('conversation.unassigned', (p) => {
+    if (p.conversationId && p.conversationId === activeId) {
+      setSelectedId(null);
+      setActionSuccess(null);
+      setActionError(`La conversación que tenías abierta fue reasignada (${humanize(String(p.reason ?? 'cambio de asignación'))}). Tu borrador se conserva.`);
+    }
+  });
+
+  const queueOptions = queuesQuery.data?.queues
+    ?? Array.from(new Map((listQuery.data?.items ?? []).filter((i) => i.queue_id).map((i) => [i.queue_id!, { id: i.queue_id!, name: i.queue_name ?? 'Cola' }])).values());
+  const actionsBlocked = !browserOnline;
+
   const presenceMutation = useMutation({
     mutationFn: (presenceState: string) =>
       apiFetch<{ is_routable: boolean }>('/api/v1/workforce/presence', { method: 'POST', body: JSON.stringify({ presenceState }) }),
@@ -232,7 +266,6 @@ export function AgentInboxPage() {
     mutationFn: (action: 'resolve' | 'close' | 'reopen') => apiFetch(`/api/v1/conversations/${activeId}/${action}`, { method: 'POST' }),
     onSuccess: (_d, action) => {
       ok({ resolve: 'Conversación marcada como resuelta.', close: 'Conversación cerrada.', reopen: 'Conversación reabierta.' }[action]);
-      if (action === 'resolve') setAcwStartedAt(Date.now());
       refresh();
     },
     onError: fail,
@@ -269,7 +302,7 @@ export function AgentInboxPage() {
 
   const copilotMutation = useMutation({
     mutationFn: () =>
-      apiFetch<{ fallback: boolean; message?: string }>('/api/v1/ai/copilot/suggest', {
+      apiFetch<CopilotResult>('/api/v1/ai/copilot/suggest', {
         method: 'POST',
         body: JSON.stringify({
           conversationId: activeId,
@@ -278,8 +311,9 @@ export function AgentInboxPage() {
         }),
       }),
     onSuccess: (data) => {
+      setCopilotResult(data);
       if (data.fallback) fail(new Error(data.message ?? 'El asistente no está disponible; atiende manualmente.'));
-      else ok('Sugerencia lista. Revísala antes de usarla.');
+      else ok('Sugerencia lista. Revisa las advertencias y la lista de verificación antes de usarla.');
       refresh();
     },
     onError: fail,
@@ -293,30 +327,6 @@ export function AgentInboxPage() {
       }),
     onSuccess: (_d, v) => {
       ok(v.action === 'approve' ? 'Sugerencia aprobada por ti.' : 'Sugerencia descartada; quedó registrado tu criterio.');
-      refresh();
-    },
-    onError: fail,
-  });
-
-  const acwMutation = useMutation({
-    mutationFn: (approvalStatus: 'DRAFT' | 'ACCEPTED' | 'EDITED_ACCEPTED' | 'REJECTED') =>
-      apiFetch('/api/v1/ai/acw/summarize', {
-        method: 'POST',
-        body: JSON.stringify({
-          conversationId: activeId,
-          humanFinalSummary: approvalStatus === 'EDITED_ACCEPTED' ? acwText : undefined,
-          approvalStatus,
-          acwDurationSec: acwStartedAt && approvalStatus !== 'DRAFT' ? Math.round((Date.now() - acwStartedAt) / 1000) : undefined,
-        }),
-      }),
-    onSuccess: (_d, status) => {
-      if (status === 'DRAFT') {
-        if (!acwStartedAt) setAcwStartedAt(Date.now());
-        ok('Borrador del resumen generado a partir de la conversación. Revísalo y confírmalo.');
-      } else {
-        ok(status === 'REJECTED' ? 'Resumen descartado.' : 'Resumen de cierre confirmado.');
-        setAcwText('');
-      }
       refresh();
     },
     onError: fail,
@@ -355,6 +365,15 @@ export function AgentInboxPage() {
 
       {actionError && <ErrorBanner message={actionError} />}
       {actionSuccess && <SuccessBanner message={actionSuccess} />}
+      {!browserOnline ? (
+        <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+          Tu equipo perdió la conexión a internet. Las acciones quedan deshabilitadas y tus borradores se conservan; se reanudará al volver la red.
+        </div>
+      ) : rtStatus === 'offline' ? (
+        <div role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+          Sin conexión en tiempo real: reintentando. Mientras tanto la bandeja se actualiza cada 30 segundos.
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
         <input
@@ -376,6 +395,24 @@ export function AgentInboxPage() {
           {CHANNEL_OPTIONS.map((c) => (
             <option key={c} value={c}>{humanize(c)}</option>
           ))}
+        </select>
+        <select aria-label="Filtrar por cola" value={queueFilter} onChange={(e) => setQueueFilter(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+          <option value="">Todas las colas</option>
+          {queueOptions.map((q) => (
+            <option key={q.id} value={q.id}>{q.name}</option>
+          ))}
+        </select>
+        <select aria-label="Filtrar por prioridad" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+          <option value="">Todas las prioridades</option>
+          {PRIORITY_OPTIONS.map((p) => (
+            <option key={p} value={p}>{humanize(p)}</option>
+          ))}
+        </select>
+        <select aria-label="Filtrar por SLA" value={slaFilter} onChange={(e) => setSlaFilter(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+          <option value="">Cualquier SLA</option>
+          <option value="BREACHED">SLA vencido</option>
+          <option value="AT_RISK">SLA en riesgo</option>
+          <option value="OK">SLA en tiempo</option>
         </select>
       </div>
 
@@ -412,6 +449,12 @@ export function AgentInboxPage() {
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                   <span className="rounded bg-slate-100 px-1.5 py-0.5">{humanize(item.channel_type)}</span>
                   <span className="truncate text-indigo-700">{humanize(item.detected_intent ?? 'Sin clasificar')}</span>
+                  {slaState(item) === 'BREACHED' && (
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-700">SLA vencido</span>
+                  )}
+                  {slaState(item) === 'AT_RISK' && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">SLA en riesgo</span>
+                  )}
                   {item.blocking_work_items > 0 && (
                     <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-700">
                       <AlertTriangle className="h-3 w-3" aria-hidden="true" /> Tarea pendiente ({item.blocking_work_items})
@@ -443,31 +486,56 @@ export function AgentInboxPage() {
                       {humanize(d.conversation.detected_intent ?? 'Sin clasificar')} • Asesor: {d.conversation.assigned_agent_name ?? 'sin asignar'}
                     </p>
                   </div>
+                  {/* Fase 9: cada acción solo aparece con su permiso (el servidor vuelve a validarlo) y se deshabilita sin red */}
                   <div className="flex flex-wrap gap-1.5">
-                    <button type="button" onClick={() => routeMutation.mutate()} disabled={routeMutation.isPending}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
-                      title="Busca al asesor disponible más adecuado según las reglas de la cola">
-                      <Route className="h-3.5 w-3.5" aria-hidden="true" /> Asignar automáticamente
-                    </button>
-                    {queuesQuery.data && (
-                      <button type="button" onClick={() => setShowTransfer((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50">
+                    {canRoute && (
+                      <button type="button" onClick={() => routeMutation.mutate()} disabled={routeMutation.isPending || actionsBlocked}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                        title="Busca al asesor disponible más adecuado según las reglas de la cola">
+                        <Route className="h-3.5 w-3.5" aria-hidden="true" /> Asignar automáticamente
+                      </button>
+                    )}
+                    {canHandle && queueOptions.length > 0 && (
+                      <button type="button" onClick={() => setShowTransfer((v) => !v)} disabled={actionsBlocked}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50">
                         <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" /> Transferir
                       </button>
                     )}
-                    <button type="button" onClick={() => statusMutation.mutate('resolve')} className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100">
-                      Marcar resuelta
-                    </button>
-                    <button type="button" onClick={() => statusMutation.mutate('close')} className="rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-200">
-                      Cerrar
-                    </button>
-                    <button type="button" onClick={() => statusMutation.mutate('reopen')} className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100">
-                      Reabrir
-                    </button>
+                    {canHandle && (
+                      <>
+                        <button type="button" disabled={actionsBlocked} onClick={() => statusMutation.mutate('resolve')} className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
+                          Marcar resuelta
+                        </button>
+                        <button type="button" disabled={actionsBlocked} onClick={() => statusMutation.mutate('close')} className="rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-200 disabled:opacity-50">
+                          Cerrar
+                        </button>
+                        <button type="button" disabled={actionsBlocked} onClick={() => statusMutation.mutate('reopen')} className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50">
+                          Reabrir
+                        </button>
+                      </>
+                    )}
+                    {canSee360 && (
+                      <button type="button" aria-expanded={show360} onClick={() => setShow360((v) => !v)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50">
+                        Ficha 360
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                {showTransfer && queuesQuery.data && (
+                {show360 && canSee360 && (
+                  <div className="mx-4 mt-3 rounded-lg border border-slate-200 p-3">
+                    <Contact360Panel contactId={d.conversation.contact_id} currentConversationId={d.conversation.id} />
+                  </div>
+                )}
+
+                {d.handoffs && d.handoffs.length > 0 && (
+                  <div className="mx-4 mt-3">
+                    <HandoffPanel handoff={d.handoffs[0]} />
+                  </div>
+                )}
+
+                {showTransfer && queueOptions.length > 0 && (
                   <form
                     className="mx-4 mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
                     onSubmit={(e) => {
@@ -479,7 +547,7 @@ export function AgentInboxPage() {
                       Enviar a la cola
                       <select required value={transferQueue} onChange={(e) => setTransferQueue(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1">
                         <option value="">Selecciona…</option>
-                        {queuesQuery.data.queues.map((q) => (
+                        {queueOptions.map((q) => (
                           <option key={q.id} value={q.id}>{q.name}</option>
                         ))}
                       </select>
@@ -515,7 +583,7 @@ export function AgentInboxPage() {
                   </div>
                 )}
 
-                {d.conversation.context_summary && (
+                {d.conversation.context_summary && !(d.handoffs && d.handoffs.length > 0) && (
                   <div className="mx-4 mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700">
                     <strong>Nota de transferencia:</strong> {d.conversation.context_summary}
                   </div>
@@ -576,7 +644,7 @@ export function AgentInboxPage() {
                   />
                   <button
                     type="submit"
-                    disabled={sendMutation.isPending || !replyText.trim()}
+                    disabled={sendMutation.isPending || !replyText.trim() || actionsBlocked || !canHandle}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
@@ -614,13 +682,27 @@ export function AgentInboxPage() {
                 />
                 <button
                   type="button"
-                  disabled={!activeId || copilotMutation.isPending || copilotQuery.trim().length < 3}
+                  disabled={!activeId || copilotMutation.isPending || copilotQuery.trim().length < 3 || actionsBlocked || !canHandle}
                   onClick={() => copilotMutation.mutate()}
                   className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                   {copilotMutation.isPending ? 'Buscando en la base de conocimiento…' : 'Sugerir respuesta'}
                 </button>
               </div>
+
+              {copilotResult && !copilotResult.fallback && (
+                <div className="mt-3">
+                  <CopilotSuggestion
+                    key={copilotResult.interaction?.id ?? 'sugerencia'}
+                    result={copilotResult}
+                    disabled={actionsBlocked}
+                    onInsert={(text) => {
+                      setReplyText(text);
+                      ok('Texto insertado en tu respuesta. Revísalo y envíalo tú; el asistente no envía nada.');
+                    }}
+                  />
+                </div>
+              )}
 
               <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto">
                 {(d?.aiInteractions ?? []).slice(0, 3).map((ai) => (
@@ -678,36 +760,20 @@ export function AgentInboxPage() {
               <p className="mt-1 text-xs text-slate-500">
                 El sistema arma un borrador solo con lo que ocurrió en la conversación. Tú lo revisas, corriges y confirmas.
               </p>
-              {d?.acw && (
-                <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-700">
-                  <p><strong>Borrador del sistema:</strong> {d.acw.ai_draft_summary}</p>
-                  {d.acw.human_final_summary && <p className="mt-1"><strong>Versión confirmada:</strong> {d.acw.human_final_summary}</p>}
-                  <p className="mt-1">Estado: <StatusBadge status={d.acw.approval_status} /></p>
+              {activeId && d && canHandle ? (
+                <div className="mt-2">
+                  <AcwPanel
+                    key={activeId}
+                    conversationId={activeId}
+                    conversationStatus={d.conversation.status}
+                    acw={d.acw}
+                    disabled={actionsBlocked}
+                    onDone={(msg) => { ok(msg); refresh(); }}
+                  />
                 </div>
+              ) : (
+                <p className="mt-2 text-xs text-slate-500">Necesitas permiso de atención para registrar el resumen de cierre.</p>
               )}
-              <textarea
-                rows={3}
-                aria-label="Resumen de cierre editado"
-                value={acwText}
-                onChange={(e) => setAcwText(e.target.value)}
-                placeholder="Escribe o corrige el resumen final…"
-                className="mt-2 w-full rounded-lg border border-slate-300 p-2 text-xs"
-              />
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
-                <button type="button" disabled={!activeId || acwMutation.isPending} onClick={() => acwMutation.mutate('DRAFT')}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
-                  Generar borrador
-                </button>
-                <button type="button" disabled={!activeId || !d?.acw || acwMutation.isPending}
-                  onClick={() => acwMutation.mutate(acwText.trim() ? 'EDITED_ACCEPTED' : 'ACCEPTED')}
-                  className="rounded-lg border border-emerald-600 bg-emerald-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
-                  Confirmar resumen
-                </button>
-                <button type="button" disabled={!activeId || !d?.acw || acwMutation.isPending} onClick={() => acwMutation.mutate('REJECTED')}
-                  className="col-span-2 rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-50">
-                  Descartar borrador
-                </button>
-              </div>
             </div>
           </div>
         </div>

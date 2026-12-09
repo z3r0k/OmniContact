@@ -158,7 +158,7 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
   const id: Record<string, string> = {};
   let contactId = '';
   let conversationId = '';
-  let originalConversation: { assignedUserId: string; status: string } | null = null;
+  let originalConversation: { assignedUserId: string; status: string; queueId: string | null } | null = null;
   let caseId = '';
   let caseNumber = '';
 
@@ -273,13 +273,13 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
     contactId = (await q<{ id: string }>(`SELECT id FROM crm.contacts ORDER BY created_at LIMIT 1`))[0].id;
     // Conversación abierta asignada a alguien que NO es una cuenta demo usada por otras suites
     // (p. ej. agente1@ en realtime.spec); se restaura al terminar.
-    const conv = (await q<{ id: string; assigned_user_id: string; status: string }>(
-      `SELECT cv.id, cv.assigned_user_id, cv.status::text AS status
+    const conv = (await q<{ id: string; assigned_user_id: string; status: string; queue_id: string | null }>(
+      `SELECT cv.id, cv.assigned_user_id, cv.status::text AS status, cv.queue_id
          FROM conversation.conversations cv JOIN iam.users u ON u.id = cv.assigned_user_id
-        WHERE cv.status::text NOT IN ('CLOSED','RESOLVED') AND u.email::text NOT IN ('agente1@acmefin.co', 'supervisor@acmefin.co')
+        WHERE cv.status::text NOT IN ('CLOSED','RESOLVED','ABANDONED') AND u.email::text NOT IN ('agente1@acmefin.co', 'supervisor@acmefin.co')
         ORDER BY cv.created_at LIMIT 1`))[0];
     conversationId = conv.id;
-    originalConversation = { assignedUserId: conv.assigned_user_id, status: conv.status };
+    originalConversation = { assignedUserId: conv.assigned_user_id, status: conv.status, queueId: conv.queue_id };
 
     workerDb = new WorkerDb();
     scripted = new ScriptedHandler(() => id.a1);
@@ -298,8 +298,8 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
   afterAll(async () => {
     for (const s of sockets) s.close();
     if (originalConversation) {
-      await q(`UPDATE conversation.conversations SET assigned_user_id = $2, status = $3::conversation.conversation_status WHERE id = $1`,
-        [conversationId, originalConversation.assignedUserId, originalConversation.status]).catch(() => undefined);
+      await q(`UPDATE conversation.conversations SET assigned_user_id = $2, status = $3::conversation.conversation_status, queue_id = $4 WHERE id = $1`,
+        [conversationId, originalConversation.assignedUserId, originalConversation.status, originalConversation.queueId]).catch(() => undefined);
     }
     await runtime?.stop();
     try {
@@ -412,8 +412,11 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
   });
 
   it('MSG-04: evento fuera de orden → no genera un aviso que ya no es cierto', async () => {
-    expect((await api(t.sup).post(`/api/v1/conversations/${conversationId}/assign`, { assignedUserId: id.a1 })).status).toBe(201);
-    expect((await api(t.sup).post(`/api/v1/conversations/${conversationId}/assign`, { assignedUserId: id.a2 })).status).toBe(201);
+    // Fase 9: la asignación manual aplica reglas duras; sin cola, A1/A2 (recién creados, sin skills)
+    // solo necesitan permiso de atención. Disponibilidad/capacidad se saltan con motivo. Se restaura en afterAll.
+    await q(`UPDATE conversation.conversations SET queue_id = NULL WHERE id = $1`, [conversationId]);
+    expect((await api(t.sup).post(`/api/v1/conversations/${conversationId}/assign`, { assignedUserId: id.a1, reason: 'Asignación de prueba MSG-04' })).status).toBe(201);
+    expect((await api(t.sup).post(`/api/v1/conversations/${conversationId}/assign`, { assignedUserId: id.a2, reason: 'Reasignación de prueba MSG-04' })).status).toBe(201);
     const [v1, v2] = (await outboxFor(conversationId, 'ConversationAssigned')).slice(-2);
     expect(v2.aggregate_version).toBe(v1.aggregate_version + 1);
     // Llega primero el más nuevo y después el viejo

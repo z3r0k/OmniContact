@@ -152,6 +152,8 @@ export class NotificationRealtimeBridge implements OnModuleInit, OnModuleDestroy
   private broker: Broker | null = null;
   private channel: Channel | null = null;
   pushed = 0;
+  /** Fase 9 (R5 de Fase 8): mensajes entrantes ingeridos fuera de la petición HTTP (worker, webhooks). */
+  pushedInbound = 0;
 
   constructor(
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
@@ -163,6 +165,7 @@ export class NotificationRealtimeBridge implements OnModuleInit, OnModuleDestroy
     if (!config.url || process.env.MESSAGING_REALTIME_BRIDGE === 'false') return;
     this.broker = new Broker(config.url, 'omnicontact-api-realtime', consoleLogger, async (ch) => {
       await ch.assertExchange(EXCHANGES.NOTIFICATION, 'topic', { durable: true, arguments: { 'alternate-exchange': 'omnicontact.unrouted' } });
+      await ch.assertExchange(EXCHANGES.OMNICHANNEL, 'topic', { durable: true, arguments: { 'alternate-exchange': 'omnicontact.unrouted' } });
     }, config);
     this.broker.on('connected', () => void this.subscribe());
     this.broker.start();
@@ -187,6 +190,8 @@ export class NotificationRealtimeBridge implements OnModuleInit, OnModuleDestroy
       await ch.assertExchange(EXCHANGES.NOTIFICATION, 'topic', { durable: true, arguments: { 'alternate-exchange': 'omnicontact.unrouted' } });
       const q = await ch.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
       await ch.bindQueue(q.queue, EXCHANGES.NOTIFICATION, 'notification.created');
+      await ch.assertExchange(EXCHANGES.OMNICHANNEL, 'topic', { durable: true, arguments: { 'alternate-exchange': 'omnicontact.unrouted' } });
+      await ch.bindQueue(q.queue, EXCHANGES.OMNICHANNEL, 'channel.inbound.normalize');
       await ch.prefetch(50);
       await ch.consume(q.queue, (msg) => {
         if (msg) void this.onMessage(ch, msg);
@@ -200,6 +205,16 @@ export class NotificationRealtimeBridge implements OnModuleInit, OnModuleDestroy
   private async onMessage(ch: Channel, msg: ConsumeMessage): Promise<void> {
     try {
       const env = parseEnvelope(JSON.parse(msg.content.toString('utf8')));
+      if (env.eventType === 'ChannelMessageReceived') {
+        // Solo identificadores: la bandeja vuelve a pedir el detalle con los permisos de cada asesor.
+        // El alcance (supervisores, asignado o miembros de la cola) lo aplica emitConversationEvent.
+        const m = env.payload as { messageId: string };
+        await this.realtime.emitConversationEvent(env.tenantId, env.aggregateId, 'message.created', {
+          inbound: true, messageId: m.messageId, source: 'BROKER',
+        });
+        this.pushedInbound += 1;
+        return;
+      }
       const p = env.payload as { notificationId: string; recipientUserId: string };
       const dto = await this.notifications.getForRecipient(env.tenantId, p.notificationId, p.recipientUserId);
       if (dto) {
