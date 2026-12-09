@@ -170,6 +170,17 @@ export const EVENT_CONTRACTS = {
     classification: 'INTERNAL',
     payload: z.object({ disputeId: uuid, evaluationId: uuid, decision: z.string(), raisedByUserId: uuid, ...actor }),
   },
+  // Alertas operativas (Fase 10): solo identificadores y clasificación; la evidencia queda en la base
+  OperationalAlertRaised: {
+    exchange: EXCHANGES.QA, routingKey: 'qa.alert.raised', schemaVersion: '1.0.0', aggregateType: 'Alert',
+    classification: 'INTERNAL',
+    payload: z.object({ alertId: uuid, alertType: z.string(), severity: z.string(), priority: z.number().int() }),
+  },
+  OperationalAlertEscalated: {
+    exchange: EXCHANGES.QA, routingKey: 'qa.alert.escalated', schemaVersion: '1.0.0', aggregateType: 'Alert',
+    classification: 'INTERNAL',
+    payload: z.object({ alertId: uuid, alertType: z.string(), escalationLevel: z.number().int() }),
+  },
   // Seguridad (M25: la alerta queda persistida aunque nadie esté conectado)
   SecurityAlertRaised: {
     exchange: EXCHANGES.AUDIT, routingKey: 'security.alert.raised', schemaVersion: '1.0.0', aggregateType: 'SecurityAlert',

@@ -104,6 +104,23 @@ const DICTIONARY: Record<string, string> = {
   INTERVENED: 'Con intervención',
   REASSIGNED: 'Reasignada',
   FALSE_POSITIVE: 'Falsa alarma',
+  DISMISSED: 'Descartada',
+  NOT_ACTIONABLE: 'No accionable',
+  CONFIRMED: 'Confirmada',
+  ALERT_RAISED: 'Nueva alerta',
+  ALERT_ESCALATED: 'Alerta escalada',
+  SENTIMENT_ESCALATION: 'Señal de cliente en riesgo',
+
+  // Capacitación
+  RECOMMENDED: 'Sugerida',
+  APPROVED_BY_TRAINER: 'Aprobada por formador',
+
+  // Pronóstico (WFM)
+  INSUFFICIENT_HISTORY: 'Histórico insuficiente',
+  SIN_UMBRAL_APROBADO: 'Sin umbral aprobado',
+  CUMPLE: 'Cumple el umbral',
+  NO_CUMPLE: 'No cumple el umbral',
+  INDETERMINADO: 'Indeterminado',
 
   // Presencia
   AVAILABLE: 'Disponible',

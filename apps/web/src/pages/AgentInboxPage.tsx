@@ -110,7 +110,7 @@ interface ConversationDetail {
   workItems: Array<{ id: string; title: string; priority: string; is_blocking_closure: boolean; status: string }>;
   acw: (AcwRecord & { final_disposition: string | null }) | null;
   handoffs?: Handoff[];
-  sentimentEvents: Array<{ id: string; sentiment_label: string; frustration_score: string | null; urgency_score: string | null; evidence_excerpt: string | null }>;
+  sentimentEvents: Array<{ id: string; sentiment_label: string; frustration_score: string | null; urgency_score: string | null; message_id: string | null }>;
 }
 
 interface RoutingResult {

@@ -237,7 +237,7 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
       request(app.getHttpServer()).get('/api/v1/metrics/ai').set('Authorization', `Bearer ${tokenAcmeSupervisor}`),
       request(app.getHttpServer()).get('/api/v1/wfm/forecast').set('Authorization', `Bearer ${tokenAcmeSupervisor}`),
       request(app.getHttpServer()).get('/api/v1/qa/evaluations').set('Authorization', `Bearer ${tokenAcmeSupervisor}`),
-      request(app.getHttpServer()).get('/api/v1/training/recommendations').set('Authorization', `Bearer ${tokenAcmeSupervisor}`),
+      request(app.getHttpServer()).get('/api/v1/training/recommendations?origin=SEED_DEMO').set('Authorization', `Bearer ${tokenAcmeSupervisor}`),
     ]);
 
     expect(overview.status).toBe(200);
@@ -245,7 +245,7 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     expect(aiMetrics.status).toBe(200);
     expect(aiMetrics.body.items.length).toBeGreaterThan(0);
     expect(wfm.status).toBe(200);
-    expect(wfm.body.accuracy.length).toBeGreaterThanOrEqual(2);
+    expect(wfm.body.demo.accuracy.length).toBeGreaterThanOrEqual(2); // seed marcado como demo, separado del operativo
     expect(qa.status).toBe(200);
     expect(qa.body.total).toBeGreaterThanOrEqual(20);
     expect(training.status).toBe(200);

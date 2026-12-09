@@ -253,8 +253,11 @@ export class ConversationsService {
           [id],
         );
         const sentiment = await client.query(
-          `SELECT id, modality, sentiment_label, sentiment_score, frustration_score, urgency_score, escalation_risk_score, evidence_excerpt, detected_at
-           FROM qa.sentiment_events WHERE conversation_id = $1 ORDER BY detected_at DESC LIMIT 10`,
+          // Fase 10: solo señales en modo ACTIVO (política aprobada); ni sombra ni datos de demostración
+          `SELECT id, modality, sentiment_label, sentiment_score, frustration_score, urgency_score, escalation_risk_score, detected_at,
+                  message_id, detector_version, signals, alert_id
+           FROM qa.sentiment_events WHERE conversation_id = $1 AND mode = 'ACTIVE' AND data_origin = 'OPERATIONAL'
+           ORDER BY detected_at DESC LIMIT 10`,
           [id],
         );
         const transcripts = await client.query(
@@ -518,6 +521,7 @@ export class ConversationsService {
                    FROM cases.work_items wi WHERE wi.conversation_id = cv.id
                     AND wi.status NOT IN ('RESOLVED','CLOSED','CANCELLED')) x) AS open_work_items,
               (SELECT se.sentiment_label::text FROM qa.sentiment_events se WHERE se.conversation_id = cv.id
+                  AND se.mode = 'ACTIVE' AND se.data_origin = 'OPERATIONAL'
                 ORDER BY se.detected_at DESC LIMIT 1) AS last_sentiment,
               (SELECT count(*) FROM conversation.call_transcripts t WHERE t.conversation_id = cv.id)::int AS transcripts,
               (SELECT count(*) FROM conversation.messages m WHERE m.conversation_id = cv.id)::int AS messages,

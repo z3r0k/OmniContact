@@ -76,6 +76,10 @@ services:
       # Fase 8: conectores de canal (entregas, estados, plantillas, sesiones de chat web; reetiqueta el seed)
       - ./database/scripts/33_channel_connectors.sql:/docker-entrypoint-initdb.d/22_channel_connectors.sql:ro
       - ./database/scripts/34_channel_brevo_api.sql:/docker-entrypoint-initdb.d/23_channel_brevo_api.sql:ro
+      # Fase 9: reglas duras de enrutamiento, escritorio en tiempo real y ACW medido
+      - ./database/scripts/35_routing_desktop_acw.sql:/docker-entrypoint-initdb.d/24_routing_desktop_acw.sql:ro
+      # Fase 10: sentimiento por reglas (sombra), ciclo de alertas, WFM con baselines y capacitación con evidencia (seed re-etiquetado demo)
+      - ./database/scripts/36_sentiment_alerts_wfm_training.sql:/docker-entrypoint-initdb.d/25_sentiment_alerts_wfm_training.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

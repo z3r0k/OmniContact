@@ -214,6 +214,20 @@ export class NotificationDispatcher implements EventHandler {
         return { recipients: without([p.raisedByUserId], p.actorId), templateCode: 'QA_APPEAL_RESOLVED', priority: 'MEDIUM',
           data: { ...base, disputeId: p.disputeId, evaluationId: p.evaluationId, decision: p.decision } };
       }
+      // Alertas operativas (Fase 10): a quienes supervisan; solo si la alerta sigue abierta
+      case 'OperationalAlertRaised':
+      case 'OperationalAlertEscalated': {
+        const cur = await client.query<{ status: string; assigned_supervisor_id: string | null }>(
+          `SELECT status, assigned_supervisor_id FROM qa.alerts WHERE id = $1`, [p.alertId]);
+        const a = cur.rows[0];
+        if (!a || a.status !== 'OPEN') return null;
+        const supervisors = await usersWithAnyPermission(client, [PERMISSIONS.CONVERSATION_MONITOR]);
+        const escalated = env.eventType === 'OperationalAlertEscalated';
+        return { recipients: unique([a.assigned_supervisor_id, ...supervisors]),
+          templateCode: escalated ? 'ALERT_ESCALATED' : 'ALERT_RAISED',
+          priority: escalated ? 'URGENT' : p.priority <= 2 ? 'HIGH' : 'MEDIUM',
+          data: { ...base, alertId: p.alertId, alertType: p.alertType, escalationLevel: p.escalationLevel ?? 0 } };
+      }
       case 'SecurityAlertRaised': {
         const recipients = await usersWithAnyPermission(client, SECURITY_ALERT_PERMISSIONS);
         return {

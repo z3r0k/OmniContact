@@ -116,7 +116,7 @@ export async function evaluateCandidates(
                      WHERE ura.user_id = u.id AND ura.valid_from <= now() AND (ura.valid_to IS NULL OR ura.valid_to > now())
                        AND ura.is_break_glass = false AND p.code = $4) AS has_inbox,
             EXISTS (SELECT 1 FROM wfm.workforce_schedules ws
-                     WHERE ws.user_id = u.id AND ws.is_published AND ws.activity_type = ANY($5::text[])
+                     WHERE ws.user_id = u.id AND ws.is_published AND ws.data_origin <> 'SEED_DEMO' AND ws.activity_type = ANY($5::text[])
                        AND now() >= ws.shift_start AND now() < ws.shift_end) AS in_shift
        FROM cand
        JOIN iam.users u ON u.id = cand.user_id

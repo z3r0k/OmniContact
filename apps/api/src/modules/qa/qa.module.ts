@@ -125,11 +125,6 @@ const resolveDisagreementSchema = z.object({
 });
 const decideRunSchema = z.object({ decision: z.enum(['ACCEPTED', 'REJECTED']), reason });
 
-const ackAlertSchema = z.object({
-  actionTaken: z.enum(['ACKNOWLEDGED', 'INTERVENED', 'REASSIGNED', 'ESCALATED', 'RESOLVED', 'FALSE_POSITIVE']),
-  notes: z.string().optional(),
-});
-
 function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
   const r = schema.safeParse(body);
   if (!r.success) throw new BadRequestException(r.error.issues.map((i) => i.message).join(', '));
@@ -736,42 +731,7 @@ export class QaService {
       return { items: r.rows };
     });
   }
-
-  // ------------------------------------------------------------------ alertas (sin cambios de la fase)
-  async listAlerts(user: AuthUser, status?: string, limit = 25) {
-    return this.db.withTenantTx(this.ctx(user), async (client) => {
-      const params: unknown[] = [];
-      const whereSql = status ? (params.push(status), `WHERE a.status = $1`) : '';
-      params.push(Math.min(Math.max(limit, 1), 100));
-      const res = await client.query(
-        `SELECT a.*, q.name AS queue_name, u.full_name AS supervisor_name
-         FROM qa.alerts a
-         LEFT JOIN workforce.queues q ON q.tenant_id = a.tenant_id AND q.id = a.queue_id
-         LEFT JOIN iam.users u ON u.id = a.assigned_supervisor_id
-         ${whereSql}
-         ORDER BY a.raised_at DESC
-         LIMIT $${params.length}`,
-        params,
-      );
-      return { items: res.rows };
-    });
-  }
-
-  async acknowledgeAlert(user: AuthUser, alertId: string, body: z.infer<typeof ackAlertSchema>) {
-    return this.db.withTenantTx(this.ctx(user), async (client) => {
-      const ack = await client.query(
-        `INSERT INTO qa.alert_acknowledgements (tenant_id, alert_id, user_id, action_taken, notes)
-         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [user.tenantId, alertId, user.userId, body.actionTaken, body.notes ?? null],
-      );
-      const nextStatus = body.actionTaken === 'RESOLVED' ? 'RESOLVED' : 'ACKNOWLEDGED';
-      await client.query(
-        `UPDATE qa.alerts SET status = $2, resolved_at = CASE WHEN $2 = 'RESOLVED' THEN now() ELSE resolved_at END WHERE id = $1`,
-        [alertId, nextStatus],
-      );
-      return ack.rows[0];
-    });
-  }
+  // Alertas: se trasladaron a AlertsModule (/api/v1/alerts, Fase 10) con ciclo de vida completo.
 }
 
 @ApiTags('QA 100%, Sentiment & Alerts')
@@ -943,19 +903,6 @@ export class QaController {
   @ApiOperation({ summary: 'Acepta o rechaza una calibración (no puede decidirla quien diseñó la rúbrica)' })
   decide(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
     return this.service.decideCalibrationRun(user, id, parse(decideRunSchema, body));
-  }
-
-  @Get('alerts')
-  @RequirePermissions(PERMISSIONS.CONVERSATION_MONITOR)
-  @ApiOperation({ summary: 'Alertas operativas de sentimiento, SLA y QA para Supervisor Console' })
-  listAlerts(@CurrentUser() user: AuthUser, @Query('status') status?: string, @Query('limit') limit?: string) {
-    return this.service.listAlerts(user, status, limit ? Number(limit) : 25);
-  }
-
-  @Post('alerts/:id/acknowledge')
-  @RequirePermissions(PERMISSIONS.CONVERSATION_MONITOR)
-  acknowledge(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
-    return this.service.acknowledgeAlert(user, id, parse(ackAlertSchema, body));
   }
 }
 

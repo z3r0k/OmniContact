@@ -94,7 +94,7 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
     acme.user = (await call('get', '/api/v1/me', t.acmeSup)).body.userId as string;
     await pick('role', '/api/v1/admin/roles', t.acmeAdmin);
     await pick('evaluation', '/api/v1/qa/evaluations?limit=5', t.acmeSup);
-    await pick('training', '/api/v1/training/recommendations?limit=5', t.acmeSup);
+    await pick('training', '/api/v1/training/recommendations?limit=5&origin=SEED_DEMO', t.acmeSup);
     await pick('channelAccount', '/api/v1/channel-accounts', t.acmeAdmin);
 
     // Solicitud de break-glass de Acme (pendiente) para probar decisiones cruzadas

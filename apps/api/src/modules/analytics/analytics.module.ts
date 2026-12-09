@@ -1,9 +1,8 @@
-import {
-  NotFoundException, Controller, Get, Inject, Injectable, Module, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, Injectable, Module, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/auth.guard';
 import { AuthUser, CurrentUser } from '../../auth/auth.types';
-import { hasPermission, PERMISSIONS, RequirePermissions } from '../../auth/permissions';
+import { PERMISSIONS, RequirePermissions } from '../../auth/permissions';
 import { DatabaseService } from '../../database/database.service';
 
 @Injectable()
@@ -102,85 +101,7 @@ export class AnalyticsService {
     );
   }
 
-  async getWfmForecast(user: AuthUser) {
-    return this.db.withAnalyticsTx(
-      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
-      async (client) => {
-        const accuracy = await client.query(`SELECT * FROM analytics.v_wfm_forecast_accuracy ORDER BY wape ASC NULLS LAST LIMIT 20`);
-        const series = await client.query(
-            `SELECT
-               fp.interval_start, fp.predicted_volume, fp.lower_bound_p10, fp.upper_bound_p90,
-               fp.required_agents_gross, fa.actual_volume, fm.code AS model_code
-             FROM wfm.forecast_points fp
-             JOIN wfm.forecast_runs fr ON fr.tenant_id = fp.tenant_id AND fr.id = fp.forecast_run_id
-             JOIN wfm.forecast_model_versions fmv ON fmv.tenant_id = fr.tenant_id AND fmv.id = fr.model_version_id
-             JOIN wfm.forecast_models fm ON fm.tenant_id = fmv.tenant_id AND fm.id = fmv.forecast_model_id
-             LEFT JOIN wfm.forecast_actuals fa
-               ON fa.tenant_id = fr.tenant_id
-              AND fa.channel_type = fr.channel_type
-              AND fa.queue_id IS NOT DISTINCT FROM fr.queue_id
-              AND fa.interval_start = fp.interval_start
-             ORDER BY fp.interval_start DESC
-             LIMIT 32`,
-          );
-        const scenarios = await client.query(
-            `SELECT id, scenario_name, target_sla_pct, bot_containment_pct, simulated_headcount, simulated_abandon_pct, simulated_cost_usd
-             FROM wfm.staffing_scenarios ORDER BY created_at DESC LIMIT 15`,
-          );
-        return {
-          accuracy: accuracy.rows,
-          series: series.rows.reverse(),
-          scenarios: scenarios.rows,
-        };
-      },
-    );
-  }
-
-  async getTraining(user: AuthUser) {
-    return this.db.withTenantTx(
-      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
-      async (client) => {
-        const res = await client.query(
-          `SELECT
-             tr.id, tr.trigger_source, tr.rationale, tr.baseline_metric_value, tr.post_training_metric_value,
-             tr.status, tr.created_at,
-             u.full_name AS agent_name, c.name AS competency_name, tm.title AS module_title,
-             tm.module_type, tm.estimated_duration_min
-           FROM training.training_recommendations tr
-           JOIN iam.users u ON u.id = tr.user_id
-           JOIN training.competencies c ON c.tenant_id = tr.tenant_id AND c.id = tr.competency_id
-           JOIN training.training_modules tm ON tm.tenant_id = tr.tenant_id AND tm.id = tr.training_module_id
-           WHERE ($1::boolean OR tr.user_id = $2)
-           ORDER BY tr.created_at DESC
-           LIMIT 40`,
-          [hasPermission(user, PERMISSIONS.TRAINING_MANAGE), user.userId],
-        );
-        return { items: res.rows };
-      },
-    );
-  }
-
-  async completeTraining(user: AuthUser, recommendationId: string) {
-    return this.db.withTenantTx(
-      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
-      async (client) => {
-        const res = await client.query(
-          `UPDATE training.training_recommendations
-           SET status = 'COMPLETED',
-               reviewed_by_user_id = CASE WHEN $3::boolean THEN $2 ELSE reviewed_by_user_id END
-           WHERE id = $1 AND ($3::boolean OR user_id = $2) RETURNING *`,
-          [recommendationId, user.userId, hasPermission(user, PERMISSIONS.TRAINING_MANAGE)],
-        );
-        if (!res.rows[0]) throw new NotFoundException('Recomendación no encontrada o no asignada a ti');
-        await client.query(
-          `INSERT INTO audit.audit_events (tenant_id, actor_type, actor_id, action, resource_type, resource_id, correlation_id)
-           VALUES ($1, 'USER', $2, 'TRAINING_COMPLETED', 'training.training_recommendations', $3, $4)`,
-          [user.tenantId, user.userId, recommendationId, user.correlationId],
-        );
-        return res.rows[0];
-      },
-    );
-  }
+  // WFM y capacitación: trasladados a WfmModule y TrainingModule (Fase 10) con datos reales y demostración aparte.
 
   async getWorkforceOverview(user: AuthUser) {
     return this.db.withTenantTx(
@@ -246,25 +167,6 @@ export class AnalyticsController {
   @RequirePermissions(PERMISSIONS.METRICS_READ)
   channels(@CurrentUser() user: AuthUser) {
     return this.service.getOverview(user).then((r) => ({ items: r.byChannel }));
-  }
-
-  @Get('wfm/forecast')
-  @RequirePermissions(PERMISSIONS.WFM_MANAGE, PERMISSIONS.METRICS_READ)
-  @ApiOperation({ summary: 'Precisión WFM (WAPE, Bias, MAE vs Baseline), series y escenarios' })
-  wfm(@CurrentUser() user: AuthUser) {
-    return this.service.getWfmForecast(user);
-  }
-
-  @Get('training/recommendations')
-  @RequirePermissions(PERMISSIONS.TRAINING_MANAGE, PERMISSIONS.INBOX_HANDLE)
-  training(@CurrentUser() user: AuthUser) {
-    return this.service.getTraining(user);
-  }
-
-  @Post('training/recommendations/:id/complete')
-  @RequirePermissions(PERMISSIONS.TRAINING_MANAGE, PERMISSIONS.INBOX_HANDLE)
-  completeTraining(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.completeTraining(user, id);
   }
 
   @Get('workforce/overview')

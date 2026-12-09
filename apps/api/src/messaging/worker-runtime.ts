@@ -8,6 +8,8 @@ import { NotificationDispatcher } from './notification-dispatcher';
 import { OutboxPublisher } from './outbox-publisher';
 import { SlaMonitor } from './sla-monitor';
 import { QaPipeline } from '../qa/pipeline';
+import { SentimentPipeline } from '../sentiment/pipeline';
+import { AlertEscalator } from '../alerts/escalator';
 import type { KnowledgeIngestionPipeline } from '../knowledge/ingestion-pipeline';
 import type { OutboundDeliveryWorker } from '../channels/delivery-worker';
 import type { EmailPoller } from '../channels/email-poller';
@@ -27,6 +29,9 @@ export class WorkerRuntime {
   readonly slaMonitor: SlaMonitor;
   /** Fase 5: evaluación automática de QA de las interacciones elegibles (sin motor semántico aprobado). */
   readonly qaPipeline: QaPipeline;
+  /** Fase 10: señales de sentimiento (sombra/activo según política aprobada) y escalamiento de alertas. */
+  readonly sentimentPipeline: SentimentPipeline;
+  readonly alertEscalator: AlertEscalator;
   readonly backlogMonitor: BacklogMonitor;
   readonly reprocessor: DeadLetterReprocessor;
   private timers: NodeJS.Timeout[] = [];
@@ -53,6 +58,8 @@ export class WorkerRuntime {
     this.dueMonitor = new DueDateMonitor(db, config, logger);
     this.slaMonitor = new SlaMonitor(db, logger);
     this.qaPipeline = new QaPipeline(db, logger);
+    this.sentimentPipeline = new SentimentPipeline(db, logger, { lookbackDays: Number(process.env.SENTIMENT_LOOKBACK_DAYS ?? 30) });
+    this.alertEscalator = new AlertEscalator(db, logger);
     this.backlogMonitor = new BacklogMonitor(db, config, logger);
     this.reprocessor = new DeadLetterReprocessor(db, this.broker, config, logger, handlers);
   }
@@ -69,6 +76,8 @@ export class WorkerRuntime {
     this.every(this.config.monitorPollMs, () => this.dueMonitor.runOnce());
     this.every(this.config.monitorPollMs, () => this.slaMonitor.runOnce());
     this.every(this.config.monitorPollMs, () => this.qaPipeline.runOnce());
+    if (process.env.SENTIMENT_PIPELINE_DISABLED !== '1') this.every(this.config.monitorPollMs, () => this.sentimentPipeline.runOnce());
+    this.every(this.config.monitorPollMs, () => this.alertEscalator.runOnce());
     if (this.knowledge) this.every(this.config.monitorPollMs, () => this.knowledge!.runOnce());
     this.every(this.config.monitorPollMs, () => this.backlogMonitor.runOnce());
     if (this.channels) {

@@ -19,6 +19,10 @@ import { MessagingAdminModule } from './modules/messaging/messaging-admin.module
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { QaModule } from './modules/qa/qa.module';
 import { RoutingModule } from './modules/routing/routing.module';
+import { AlertsModule } from './modules/alerts/alerts.module';
+import { WfmModule } from './modules/wfm/wfm.module';
+import { TrainingModule } from './modules/training/training.module';
+import { SentimentModule } from './modules/sentiment/sentiment.module';
 import { RealtimeModule } from './realtime/realtime.gateway';
 
 @ApiTags('Health')
@@ -56,6 +60,10 @@ export class HealthController {
     IamModule,
     BreakGlassModule,
     RoutingModule,
+    AlertsModule,
+    SentimentModule,
+    WfmModule,
+    TrainingModule,
     ChannelsModule,
     NotificationsModule,
     MessagingAdminModule,
