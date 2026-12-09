@@ -73,6 +73,9 @@ services:
       # Búsqueda léxica por OR de términos (independiente de los vectores) y embeddings por tenant con reindexación
       - ./database/scripts/31_knowledge_lexical_or_search.sql:/docker-entrypoint-initdb.d/20_knowledge_lexical_or_search.sql:ro
       - ./database/scripts/32_ai_retrieval_embeddings.sql:/docker-entrypoint-initdb.d/21_ai_retrieval_embeddings.sql:ro
+      # Fase 8: conectores de canal (entregas, estados, plantillas, sesiones de chat web; reetiqueta el seed)
+      - ./database/scripts/33_channel_connectors.sql:/docker-entrypoint-initdb.d/22_channel_connectors.sql:ro
+      - ./database/scripts/34_channel_brevo_api.sql:/docker-entrypoint-initdb.d/23_channel_brevo_api.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

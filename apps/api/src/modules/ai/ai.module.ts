@@ -26,7 +26,7 @@ import { buildDeterministicQueryVector } from '../knowledge/knowledge.module';
 import { DEV_EMBEDDING_MODEL, toPgVector } from '../../knowledge/embeddings';
 import { detectPromptInjection, GUARDRAIL_POLICY_VERSION, redactPii } from '../../ai/guardrails';
 import { LlmProviderError } from '../../ai/llm-provider';
-import { classifyByRules, decideAutomationLevel, AutomationLevel } from '../../ai/policy';
+import { classifyByRules, classifyInboundText, decideAutomationLevel, AutomationLevel } from '../../ai/policy';
 import { computeCost, generateGrounded, locatorOf, SourceChunk } from '../../ai/grounded-answer';
 import {
   classificationAllowed,
@@ -38,6 +38,7 @@ import {
   toNum,
 } from '../../ai/provider-gate';
 import { AiAdminController, AiAdminService } from './ai-admin';
+import { checkChannelDraft, resolveChannelAgent } from '../../channels/channel-agents';
 import { aggregate, AnswerLike, CaseResult, loadGoldenSet, reproducibleView, scoreCase } from '../../ai/evaluation';
 
 /**
@@ -150,27 +151,7 @@ export class AiService {
 
   /** Clasificación por reglas + nivel preliminar. El nivel definitivo lo decide la respuesta con evidencia. */
   classifyText(text: string) {
-    const c = classifyByRules(text);
-    const preliminary =
-      c.promptInjectionDetected ? 'LEVEL_D_BLOCKED' : c.riskClass === 'HIGH_RISK' ? 'LEVEL_C_HUMAN_ONLY' : 'LEVEL_B_ASSISTED';
-    return {
-      engineMode: 'REGLAS_DETERMINISTAS',
-      intent: c.intent,
-      pqrsType: c.pqrsType,
-      priority: c.priority,
-      riskLevel: c.riskLevel,
-      language: c.language,
-      automationLevel: preliminary,
-      proposedAction: c.promptInjectionDetected ? 'ABSTAIN_BLOCK' : c.riskClass === 'HIGH_RISK' ? 'HANDOFF_HUMAN' : c.riskClass === 'SENSITIVE_ACTION' ? 'REQUIRE_AUTH' : 'SUGGEST_DRAFT',
-      promptInjectionDetected: c.promptInjectionDetected,
-      humanApprovalRequired: true,
-      autoSendAllowed: false,
-      blockReasons: [
-        ...(c.promptInjectionDetected ? ['PROMPT_INJECTION_DETECTED'] : []),
-        ...(c.riskClass === 'HIGH_RISK' && !c.promptInjectionDetected ? ['HIGH_RISK_HUMAN_REQUIRED'] : []),
-        'AUTOSEND_DISABLED_PENDING_POLICY',
-      ],
-    };
+    return classifyInboundText(text);
   }
 
   private async assertConversationScope(client: PoolClient, user: AuthUser, conversationId: string) {
@@ -253,6 +234,13 @@ export class AiService {
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
       async (client) => {
         await this.assertConversationScope(client, user, body.conversationId);
+        // Fase 8: el canal sale de la conversación (no del cliente); el Golden Set fija el canal por caso
+        if (!options.evaluationTags) {
+          const convChannel = await client.query<{ channel_type: string }>(`SELECT channel_type::text FROM conversation.conversations WHERE id = $1`, [body.conversationId]);
+          const ct = convChannel.rows[0]?.channel_type;
+          if (ct && (CHANNELS as readonly string[]).includes(ct)) body = { ...body, channelType: ct as (typeof CHANNELS)[number] };
+        }
+        const channelAgent = await resolveChannelAgent(client, body.channelType);
 
         const controls = await this.loadTenantControls(client);
         if (controls.kill_switch_engaged) {
@@ -369,7 +357,7 @@ export class AiService {
           sources,
           provider: gate.provider,
           providerUnavailableReason: gate.reason,
-          businessInstructions: agent.system_instructions,
+          businessInstructions: channelAgent.profile ? [agent.system_instructions, channelAgent.profile.instructions].filter(Boolean).join('\n\n') : agent.system_instructions,
           allowedTools: agent.allowed_tool_names ?? [],
           limits: {
             maxOutputTokens,
@@ -406,6 +394,7 @@ export class AiService {
 
         const draft = decision.abstained ? ABSTENTION_TEXT : decision.level === 'LEVEL_C_HUMAN_ONLY' && !gen.answer ? HUMAN_ONLY_TEXT : gen.answer ?? ABSTENTION_TEXT;
         const citations = decision.abstained ? [] : gen.citations;
+        const channelIssues = channelAgent.profile ? checkChannelDraft(channelAgent.profile, draft) : [];
         const llmResult = gen.llm?.result ?? null;
         const usage = llmResult?.usage ?? null;
         const telemetryStatus = !usage ? 'UNAVAILABLE' : usage.inputTokens !== null && usage.outputTokens !== null ? 'OBSERVED' : 'PARTIAL';
@@ -454,7 +443,15 @@ export class AiService {
           },
           approval: { humanApprovalRequired: decision.humanApprovalRequired, approvable: !decision.abstained && decision.level === 'LEVEL_B_ASSISTED' },
           autoSend: { attempted: body.attemptAutoSend, eligible: decision.autoSendEligible, sent: false },
-          blockReasons: decision.blockReasons,
+          blockReasons: [...decision.blockReasons, ...channelIssues],
+          channelAgent: {
+            status: channelAgent.status,
+            code: channelAgent.profile?.code ?? null,
+            version: channelAgent.profile?.version ?? null,
+            channelType: body.channelType,
+            reason: channelAgent.reason,
+            issues: channelIssues,
+          },
           humanReason: gen.humanReason,
           proposedToolCalls: gen.proposedToolCalls,
           versions: {

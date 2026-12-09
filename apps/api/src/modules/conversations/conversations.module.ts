@@ -22,10 +22,18 @@ import { PoolClient } from 'pg';
 import { DatabaseService } from '../../database/database.service';
 import { enqueueDomainEvent } from '../../messaging/domain-events';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { WebchatGateway } from '../../realtime/webchat.gateway';
+import { enqueueOutboundDelivery } from '../../channels/outbound-queue';
 
 const messageSchema = z.object({
   bodyText: z.string().min(1).max(4000),
   contentType: z.enum(['TEXT', 'MARKDOWN', 'INTERNAL_NOTE']).default('TEXT'),
+  /** Fase 8: plantilla aprobada por el proveedor (WhatsApp fuera de la ventana de 24 h). */
+  template: z.object({
+    name: z.string().min(1).max(200),
+    language: z.string().min(2).max(20),
+    parameters: z.array(z.string().max(1000)).max(20).default([]),
+  }).optional(),
 });
 
 const assignSchema = z.object({
@@ -58,6 +66,7 @@ export class ConversationsService {
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
+    @Inject(WebchatGateway) private readonly webchat: WebchatGateway,
   ) {}
 
   /** Verifica alcance ABAC sobre la conversación; responde 404 para no revelar existencia (BOLA/IDOR). */
@@ -255,12 +264,13 @@ export class ConversationsService {
         }
 
         const direction = body.contentType === 'INTERNAL_NOTE' ? 'INTERNAL' : 'OUTBOUND';
+        if (body.template && direction !== 'OUTBOUND') throw new BadRequestException('Una nota interna no lleva plantilla');
         const inserted = await client.query(
           `INSERT INTO conversation.messages (
              tenant_id, conversation_id, channel_account_id, channel_type, direction,
-             sender_type, sender_user_id, content_type, body_text, correlation_id
-           ) VALUES ($1, $2, $3, $4::channel.channel_type, $5::channel.message_direction, 'HUMAN_AGENT', $6, $7, $8, $9)
-           RETURNING id, direction, sender_type, content_type, body_text, sent_at, created_at`,
+             sender_type, sender_user_id, content_type, body_text, body_structured, correlation_id
+           ) VALUES ($1, $2, $3, $4::channel.channel_type, $5::channel.message_direction, 'HUMAN_AGENT', $6, $7, $8, $9::jsonb, $10)
+           RETURNING id, direction, sender_type, content_type, body_text, sent_at, created_at, created_at::text AS created_at_exact`,
           [
             user.tenantId,
             conversationId,
@@ -268,11 +278,18 @@ export class ConversationsService {
             conv.rows[0].channel_type,
             direction,
             user.userId,
-            body.contentType,
+            body.template ? 'TEMPLATE' : body.contentType,
             body.bodyText,
+            body.template ? JSON.stringify({ template: body.template }) : null,
             user.correlationId,
           ],
         );
+        // Fase 8: la entrega al cliente es un registro aparte con estado y motivo (nunca se envía si la política bloquea)
+        const delivery = direction === 'OUTBOUND'
+          ? await enqueueOutboundDelivery(client, { tenantId: user.tenantId, correlationId: user.correlationId }, {
+              messageId: inserted.rows[0].id, messageCreatedAt: inserted.rows[0].created_at_exact, conversationId, template: body.template ?? null,
+            })
+          : null;
 
         await client.query(
           `UPDATE conversation.conversations SET last_message_at = now(), first_response_at = COALESCE(first_response_at, now()) WHERE id = $1`,
@@ -286,19 +303,30 @@ export class ConversationsService {
             user.tenantId,
             user.userId,
             inserted.rows[0].id,
-            JSON.stringify({ conversationId, contentType: body.contentType, direction }),
+            JSON.stringify({ conversationId, contentType: body.contentType, direction, deliveryStatus: delivery?.status ?? null, blockReason: delivery?.blockReason ?? null }),
             user.correlationId,
           ],
         );
 
-        return inserted.rows[0];
+        // created_at_exact: marca con microsegundos para la FK compuesta; no se expone
+        const { created_at_exact: _exact, ...row } = inserted.rows[0];
+        return {
+          ...row,
+          delivery: delivery ? { id: delivery.deliveryId, status: delivery.status, blockReason: delivery.blockReason, adapterKind: delivery.adapterKind } : null,
+          webchatSessionId: delivery?.status === 'SENT' ? delivery.webchatSessionId : null,
+        };
       },
     );
 
+    const { webchatSessionId, ...message } = result;
     await this.realtime.emitConversationEvent(user.tenantId, conversationId, 'message.created', {
-      message: result,
+      message,
     });
-    return result;
+    // Chat web: el widget conectado lo recibe al instante; si no, lo obtiene por sondeo
+    if (webchatSessionId) {
+      this.webchat.emitToSession(webchatSessionId, 'message', { id: message.id, text: message.body_text, sentAt: message.sent_at, direction: 'OUTBOUND' });
+    }
+    return message;
   }
 
   async assign(user: AuthUser, conversationId: string, body: z.infer<typeof assignSchema>) {

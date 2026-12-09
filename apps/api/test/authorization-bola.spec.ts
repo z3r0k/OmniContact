@@ -22,6 +22,18 @@ const PUBLIC_ROUTES = new Set([
   // Fase 6: el enlace es la credencial (token aleatorio de 256 bits, un solo uso, ≤ 15 min, auditado);
   // lo emite una ruta autenticada con permiso y ACL. Un token inválido responde 404 (ver knowledge-ingestion.spec.ts).
   'GET /api/v1/knowledge/downloads/:token',
+  // Fase 8: WhatsApp Cloud API — GET con verify token (hub.challenge) y POST firmado con X-Hub-Signature-256 (App Secret)
+  'GET /webhooks/whatsapp/:channelAccountId',
+  'POST /webhooks/whatsapp/:channelAccountId',
+  // Fase 8 (Brevo): estados de correo; Brevo no firma el cuerpo, se exige token compartido en cabecera personalizada
+  'POST /webhooks/brevo/:channelAccountId',
+  // Fase 8: widget de chat web. Crear sesión exige origen permitido + aviso de IA y consentimiento aceptados;
+  // el resto se autentica con el token opaco de la sesión (solo su hash en la base) y el mismo origen.
+  'POST /webchat/v1/sessions',
+  'POST /webchat/v1/messages',
+  'GET /webchat/v1/messages',
+  'POST /webchat/v1/acks',
+  'POST /webchat/v1/sessions/close',
 ]);
 
 function firstId(body: unknown): string | undefined {

@@ -4,6 +4,7 @@ import { Namespace, Socket } from 'socket.io';
 import { verifyAccessToken } from '../auth/auth.guard';
 import { PERMISSIONS } from '../auth/permissions';
 import { DatabaseService } from '../database/database.service';
+import { WebchatGateway } from './webchat.gateway';
 
 const tenantRoom = (tenantId: string) => `tenant:${tenantId}`;
 const userRoom = (tenantId: string, userId: string) => `user:${tenantId}:${userId}`;
@@ -215,7 +216,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
 
 @Global()
 @Module({
-  providers: [RealtimeGateway],
-  exports: [RealtimeGateway],
+  providers: [RealtimeGateway, WebchatGateway],
+  exports: [RealtimeGateway, WebchatGateway],
 })
 export class RealtimeModule {}

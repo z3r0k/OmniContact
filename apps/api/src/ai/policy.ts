@@ -151,3 +151,31 @@ export function decideAutomationLevel(input: LevelInput): LevelDecision {
 function uniq(a: string[]): string[] {
   return [...new Set(a)];
 }
+
+/**
+ * Clasificación por reglas + nivel preliminar (sin red ni base: la usan la API y el worker de canales).
+ * El nivel definitivo lo decide la respuesta con evidencia; el autoenvío sigue deshabilitado.
+ */
+export function classifyInboundText(text: string) {
+  const c = classifyByRules(text);
+  const preliminary =
+    c.promptInjectionDetected ? 'LEVEL_D_BLOCKED' : c.riskClass === 'HIGH_RISK' ? 'LEVEL_C_HUMAN_ONLY' : 'LEVEL_B_ASSISTED';
+  return {
+    engineMode: 'REGLAS_DETERMINISTAS',
+    intent: c.intent,
+    pqrsType: c.pqrsType,
+    priority: c.priority,
+    riskLevel: c.riskLevel,
+    language: c.language,
+    automationLevel: preliminary,
+    proposedAction: c.promptInjectionDetected ? 'ABSTAIN_BLOCK' : c.riskClass === 'HIGH_RISK' ? 'HANDOFF_HUMAN' : c.riskClass === 'SENSITIVE_ACTION' ? 'REQUIRE_AUTH' : 'SUGGEST_DRAFT',
+    promptInjectionDetected: c.promptInjectionDetected,
+    humanApprovalRequired: true,
+    autoSendAllowed: false,
+    blockReasons: [
+      ...(c.promptInjectionDetected ? ['PROMPT_INJECTION_DETECTED'] : []),
+      ...(c.riskClass === 'HIGH_RISK' && !c.promptInjectionDetected ? ['HIGH_RISK_HUMAN_REQUIRED'] : []),
+      'AUTOSEND_DISABLED_PENDING_POLICY',
+    ],
+  };
+}

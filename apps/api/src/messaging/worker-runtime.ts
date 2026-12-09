@@ -9,6 +9,8 @@ import { OutboxPublisher } from './outbox-publisher';
 import { SlaMonitor } from './sla-monitor';
 import { QaPipeline } from '../qa/pipeline';
 import type { KnowledgeIngestionPipeline } from '../knowledge/ingestion-pipeline';
+import type { OutboundDeliveryWorker } from '../channels/delivery-worker';
+import type { EmailPoller } from '../channels/email-poller';
 import { assertBaseTopology, assertConsumerTopology } from './topology';
 import { WorkerDb } from './worker-db';
 
@@ -38,6 +40,8 @@ export class WorkerRuntime {
     readonly audit: AuditCheckpointService | null = null,
     /** Fase 6: ingestión documental (antivirus, extracción aislada, calidad, fragmentos). null = desactivada. */
     readonly knowledge: KnowledgeIngestionPipeline | null = null,
+    /** Fase 8: entregas salientes (WhatsApp, correo) y sondeo IMAP. null = desactivado. */
+    readonly channels: { delivery: OutboundDeliveryWorker; email: EmailPoller | null; deliveryPollMs: number; emailPollMs: number } | null = null,
   ) {
     if (!config.url) throw new Error('RABBITMQ_URL no está definida: el worker no puede arrancar');
     this.broker = new Broker(config.url, 'omnicontact-worker', logger, async (ch) => {
@@ -67,6 +71,11 @@ export class WorkerRuntime {
     this.every(this.config.monitorPollMs, () => this.qaPipeline.runOnce());
     if (this.knowledge) this.every(this.config.monitorPollMs, () => this.knowledge!.runOnce());
     this.every(this.config.monitorPollMs, () => this.backlogMonitor.runOnce());
+    if (this.channels) {
+      const ch = this.channels;
+      this.every(ch.deliveryPollMs, () => ch.delivery.runOnce());
+      if (ch.email) this.every(ch.emailPollMs, () => ch.email!.runOnce());
+    }
     this.every(Math.max(1_000, Math.min(this.config.monitorPollMs, 5_000)), () => this.reprocessor.runOnce());
     if (this.audit) {
       await this.audit.ensureSigningKey();

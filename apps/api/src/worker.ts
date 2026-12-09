@@ -10,6 +10,8 @@ import { loadAntivirusFromEnv } from './knowledge/antivirus';
 import { loadEmbeddingProvider } from './knowledge/embeddings';
 import { KnowledgeIngestionPipeline } from './knowledge/ingestion-pipeline';
 import { loadKnowledgeStoreFromEnv } from './knowledge/storage';
+import { OutboundDeliveryWorker } from './channels/delivery-worker';
+import { EmailPoller } from './channels/email-poller';
 
 /**
  * Proceso worker de OmniContact (Fase 2): `npm --workspace=apps/api run worker`.
@@ -35,7 +37,14 @@ async function main(): Promise<void> {
     loadEmbeddingProvider(), {
       isolation: { timeoutMs: Number(process.env.KNOWLEDGE_EXTRACT_TIMEOUT_MS ?? 60_000), maxHeapMb: Number(process.env.KNOWLEDGE_EXTRACT_MAX_HEAP_MB ?? 512) },
     });
-  const runtime = new WorkerRuntime(db, config, consoleLogger, undefined, audit, knowledge);
+  // Fase 8: entregas salientes y sondeo IMAP. Solo actúan sobre cuentas OPERATIONAL no bloqueadas.
+  const channels = process.env.CHANNELS_WORKER_DISABLED === '1' ? null : {
+    delivery: new OutboundDeliveryWorker(db, componentLogger('channels')),
+    email: new EmailPoller(db, componentLogger('channels'), loadAntivirusFromEnv()),
+    deliveryPollMs: Number(process.env.CHANNEL_DELIVERY_POLL_MS ?? 2_000),
+    emailPollMs: Number(process.env.CHANNEL_EMAIL_POLL_MS ?? 30_000),
+  };
+  const runtime = new WorkerRuntime(db, config, consoleLogger, undefined, audit, knowledge, channels);
   let stopping = false;
   const shutdown = async (signal: string) => {
     if (stopping) return;

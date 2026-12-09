@@ -4,16 +4,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConfiguredApp } from '../src/main';
 import { computeWebhookSignature } from '../src/modules/channels/channels.module';
 import { adminTokens } from './helpers/auth';
+import { createGenericSandboxAccount } from './helpers/channels';
 
 /**
  * Pruebas de cierre de la auditoría 2026-11-28 (GAP-*).
  * Cada prueba es negativa/positiva controlada contra PostgreSQL real y datos sintéticos.
  */
 const WA_SECRET = 'secreto-sandbox-whatsapp-acme-solo-pruebas-0123456789';
-process.env.WEBHOOK_SECRET__ACME_WA_WEBHOOK = WA_SECRET;
 
 const PASSWORD = 'OmniContact2026!';
-const CH_ACC_A_WA_ID = '11111111-0004-0001-0001-000000000001';
+/** Cuenta seed (Fase 8: SEED_DEMO, bloqueada por decisión, desconectada). */
+const SEED_ACC_A_WA_ID = '11111111-0004-0001-0001-000000000001';
+/** Cuenta sandbox genérica creada por la API en beforeAll. */
+let CH_ACC_A_WA_ID = '';
 
 describe('Remediación de auditoría — seguridad, P01, ruteo e IA', () => {
   let app: INestApplication;
@@ -46,6 +49,7 @@ describe('Remediación de auditoría — seguridad, P01, ruteo e IA', () => {
     // Administradores: MFA obligatorio (Fase 1); su sesión verificada la abre el globalSetup.
     tokens.acmeAdmin = adminTokens().acmeAdmin;
     tokens.novaAdmin = adminTokens().novaAdmin;
+    CH_ACC_A_WA_ID = await createGenericSandboxAccount(app, tokens.acmeAdmin, { secretEnv: 'WEBHOOK_SECRET__TEST_AUDIT_GENERIC', secret: WA_SECRET, label: 'audit' });
     const accounts: Array<[string, string, string]> = [
       ['acmeSup', 'supervisor@acmefin.co', 'acme-fin-co'],
       ['acmeAgent', 'agente1@acmefin.co', 'acme-fin-co'],
@@ -279,10 +283,18 @@ describe('Remediación de auditoría — seguridad, P01, ruteo e IA', () => {
     const list = await api(tokens.acmeAdmin).get('/api/v1/channel-accounts');
     expect(list.status).toBe(200);
     expect(JSON.stringify(list.body)).not.toMatch(/kms:\/\/|webhook_secret_ref/);
+    // Fase 8: la cuenta seed no tiene adaptador ni credencial verificables → no se declara sana
+    const seed = await api(tokens.acmeAdmin).post(`/api/v1/channel-accounts/${SEED_ACC_A_WA_ID}/test`);
+    expect(seed.status).toBe(201);
+    expect(seed.body.providerConnectivity).toBe('NO_VERIFICADO');
+    expect(seed.body.configurationOk).toBe(false);
+    expect(seed.body.connectionOk).toBe(false);
+    // El adaptador genérico es de solo entrada: no hay proveedor externo que probar
     const test = await api(tokens.acmeAdmin).post(`/api/v1/channel-accounts/${CH_ACC_A_WA_ID}/test`);
     expect(test.status).toBe(201);
-    expect(test.body.providerConnectivity).toBe('NO_VERIFICADO');
+    expect(test.body.providerConnectivity).toBe('NO_APLICA');
     expect(test.body.configurationOk).toBe(true);
+    expect(JSON.stringify(test.body)).not.toContain(WA_SECRET);
   });
 
   it('GAP-M12-001 (P05): tarea de coordinación con origen, asignación, escalamiento, comentario y decisión trazables', async () => {

@@ -3,6 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens } from './helpers/auth';
+import { createGenericSandboxAccount } from './helpers/channels';
 
 describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreSQL 18 (R1-R15)', () => {
   let app: INestApplication;
@@ -14,7 +15,8 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
   const CONV_A1_ID = '11111111-0009-0001-0001-000000000001';
   const CONV_A3_BLOCKED_ID = '11111111-0009-0001-0001-000000000003';
   const CONTACT_A1_ID = '11111111-0006-0001-0001-000000000001';
-  const CH_ACC_A_WA_ID = '11111111-0004-0001-0001-000000000001';
+  /** Fase 8: cuenta sandbox creada por la API (las cuentas seed quedan bloqueadas por decisión). */
+  let CH_ACC_A_WA_ID = '';
 
   beforeAll(async () => {
     app = await createConfiguredApp();
@@ -37,6 +39,9 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     tokenAcmeEditor = edRes.body.accessToken;
     tokenNovaAdmin = adminTokens().novaAdmin;
     tokenAcmeAdmin = adminTokens().acmeAdmin;
+    CH_ACC_A_WA_ID = await createGenericSandboxAccount(app, tokenAcmeAdmin, {
+      secretEnv: 'WEBHOOK_SECRET__TEST_FUNCTIONAL_GENERIC', secret: 'secreto-sintetico-funcional-solo-pruebas-0123456789', label: 'functional',
+    });
   });
 
   afterAll(async () => {

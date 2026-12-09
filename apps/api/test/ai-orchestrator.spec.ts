@@ -7,6 +7,7 @@ import { createConfiguredApp } from '../src/main';
 import { DatabaseService } from '../src/database/database.service';
 import { deterministicVector } from '../src/knowledge/embeddings';
 import { adminTokens, freshTotp, login } from './helpers/auth';
+import { createGenericSandboxAccount } from './helpers/channels';
 
 /**
  * Fase 7 — Orquestador IA contra PostgreSQL real (datos sintéticos).
@@ -36,7 +37,8 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
     post: (url: string, body?: object) => request(app.getHttpServer()).post(url).set('Authorization', `Bearer ${token}`).send(body ?? {}),
   });
   const answer = (token: string, body: Record<string, unknown>) =>
-    api(token).post('/api/v1/ai/answer', { conversationId: CONV_A1_ID, channelType: 'WEB_CHAT', ...body });
+    // Fase 8: el canal sale de la conversación; el agente web se prueba sobre una conversación de chat web
+    api(token).post('/api/v1/ai/answer', { conversationId: ids.webConv, ...body });
 
   /** Servidor LLM SIMULADO: responde según el modo, citando literalmente la fuente S1 que recibió. */
   function stubHandler(req: IncomingMessage, res: ServerResponse) {
@@ -106,6 +108,15 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
 
     const agents = await api(tokens.acmeAdmin).get('/api/v1/ai/agents');
     ids.webAgent = (agents.body.agents as Array<{ id: string; code: string }>).find((a) => a.code === 'AIA_WEB_TAR')!.id;
+    // Conversación de chat web creada por el pipeline real (cuenta sandbox genérica + simulación autorizada)
+    const webAcc = await createGenericSandboxAccount(app, tokens.acmeAdmin, {
+      channelType: 'WEB_CHAT', secretEnv: 'WEBHOOK_SECRET__TEST_AI_WEB', secret: 'secreto-sintetico-ia-web-solo-pruebas-0123456789', label: 'ai-web',
+    });
+    const sim = await api(tokens.acmeAdmin).post('/api/v1/webhooks/simulate', {
+      channelAccountId: webAcc, providerEventId: `ai-web-${Date.now()}`, senderName: 'Visitante IA', bodyText: 'Consulta sobre reembolsos',
+    });
+    expect(sim.status).toBe(201);
+    ids.webConv = sim.body.conversationId;
   });
 
   afterAll(async () => {
