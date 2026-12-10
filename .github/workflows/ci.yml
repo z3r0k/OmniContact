@@ -112,9 +112,8 @@ jobs:
         run: |
           export TEST_DB_SUPERUSER_PASSWORD="$POSTGRES_PASSWORD"
           export RABBITMQ_TEST_URL="amqp://omnicontact_ci:${RABBITMQ_PASSWORD}@127.0.0.1:5672/omnicontact"
-          # Se OMITEN (se ven como skipped): IA real, TLS y caída del broker, y la suite documental de la Fase 6
-          # (exige CLAMAV_TEST_PORT; una de sus pruebas depende de la velocidad de la máquina y falla a ratos).
-          # ClamAV sí se usa, en su puerto por defecto, para los adjuntos de correo.
+          export CLAMAV_TEST_HOST=127.0.0.1 CLAMAV_TEST_PORT=3310
+          # Se OMITEN (se ven como skipped): IA real, TLS del broker y caída del broker (reinicia el contenedor).
           npm --workspace=apps/api run test
       - name: Pruebas de web
         run: npm --workspace=apps/web run test

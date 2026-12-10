@@ -417,12 +417,18 @@ describe.skipIf(!AV_PORT)('Fase 6 — pipeline documental (API, worker, base y C
 
   it('antivirus no disponible: falla cerrado (sin extracción) y reintenta; con clamd disponible continúa', async () => {
     await accepted('noav', editor, 'sin-av.txt', F.txtFile(), 'text/plain', meta('Sin antivirus'));
-    const down = new KnowledgeIngestionPipeline(workerDb, silent, store, new ClamdScanner('127.0.0.1', 1, 2_000), loadEmbeddingProvider(), { avRetryBaseMs: 1 });
+    // El reintento debe vencer después de que termine esta pasada: con 1 ms, según la velocidad de la máquina, se podía
+    // reclamarlo en la misma pasada hasta agotar los intentos
+    const RETRY_MS = 1_000;
+    const down = new KnowledgeIngestionPipeline(workerDb, silent, store, new ClamdScanner('127.0.0.1', 1, 2_000), loadEmbeddingProvider(), { avRetryBaseMs: RETRY_MS });
     expect((await down.runOnce()).avUnavailable).toBeGreaterThanOrEqual(1);
     const [sf] = await q(`SELECT status, av_result FROM knowledge.knowledge_source_files WHERE id = $1`, [doc.noav.sourceFileId]);
     expect(sf).toEqual({ status: 'SCANNING', av_result: 'UNAVAILABLE' });
     expect(await version(doc.noav.versionId)).toMatchObject({ status: 'PROCESSING', extraction_mode: 'PENDING' });
     expect(await q(`SELECT 1 FROM knowledge.document_chunks WHERE document_version_id = $1`, [doc.noav.versionId])).toHaveLength(0);
+    const [job] = await q(`SELECT status, attempts FROM knowledge.document_ingestion_jobs WHERE document_version_id = $1`, [doc.noav.versionId]);
+    expect(job).toEqual({ status: 'QUEUED', attempts: 1 });
+    await new Promise((r) => setTimeout(r, RETRY_MS + 200));
     await pipeline.runOnce();
     expect(await version(doc.noav.versionId)).toMatchObject({ status: 'DRAFT', quality_status: 'PASSED' });
   });
