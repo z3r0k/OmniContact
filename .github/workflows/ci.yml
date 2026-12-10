@@ -21,6 +21,7 @@ env:
   NODE_VERSION: "24"
   TRIVY_IMAGE: aquasec/trivy:0.58.1
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+  GREENMAIL_IMAGE: greenmail/standalone:2.1.3@sha256:d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850
 
 jobs:
   security:
@@ -79,21 +80,41 @@ jobs:
             v=$(openssl rand -hex 24); echo "::add-mask::$v"
             echo "$k=$v" >> .env; echo "$k=$v" >> "$GITHUB_ENV"
           done
-          printf '%s\n' POSTGRES_DB=omnicontact POSTGRES_USER=postgres POSTGRES_PORT=5432 \
+          printf '%s\n' POSTGRES_DB=omnicontact POSTGRES_USER=postgres POSTGRES_PORT=55432 \
             RABBITMQ_USER=omnicontact_ci RABBITMQ_VHOST=omnicontact >> .env
           mkdir -p "$HOME/omnicontact-backups/pgbackrest" "$HOME/.omnicontact"
           sudo chown 999:999 "$HOME/omnicontact-backups/pgbackrest"
       - name: Instalación limpia de la infraestructura (compose, todas las migraciones)
-        run: docker compose up -d --build --wait --wait-timeout 420 postgres rabbitmq
+        run: |
+          docker compose up -d --build --wait --wait-timeout 600 postgres rabbitmq clamav
+          # El servidor temporal de la instalación ya pasa el healthcheck, pero solo escucha por socket:
+          # por TCP responde únicamente el definitivo, con todas las migraciones aplicadas.
+          for i in $(seq 1 180); do
+            docker compose exec -T postgres pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+            sleep 1
+          done
+          docker compose logs --tail 100 postgres; exit 1
+      - name: Correo de prueba local (GreenMail; cuentas sintéticas, nada sale del runner)
+        run: |
+          docker run -d --name greenmail-ci -p 127.0.0.1:53025:3025 -p 127.0.0.1:53143:3143 \
+            -e GREENMAIL_OPTS="-Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=soporte:clave-soporte-sintetica@omni.test,cliente:clave-cliente-sintetica@externo.test -Dgreenmail.users.login=email" \
+            "$GREENMAIL_IMAGE"
+          for i in $(seq 1 60); do
+            (exec 3<>/dev/tcp/127.0.0.1/53143 && head -c 4 <&3 | grep -q OK) 2>/dev/null && exit 0
+            sleep 1
+          done
+          docker logs greenmail-ci; exit 1
       - name: Pruebas de API (unidad + integración contra PostgreSQL y RabbitMQ efímeros)
         env:
           POSTGRES_HOST: localhost
-          POSTGRES_PORT: "5432"
+          POSTGRES_PORT: "55432" # las pruebas destructivas de auditoría se niegan a correr en el 5432
           AUDIT_DESTRUCTIVE_TESTS: "1"
         run: |
           export TEST_DB_SUPERUSER_PASSWORD="$POSTGRES_PASSWORD"
           export RABBITMQ_TEST_URL="amqp://omnicontact_ci:${RABBITMQ_PASSWORD}@127.0.0.1:5672/omnicontact"
-          # ClamAV, GreenMail y proveedores de IA reales no se levantan en CI: sus pruebas se OMITEN (se ven como skipped).
+          # Se OMITEN (se ven como skipped): IA real, TLS y caída del broker, y la suite documental de la Fase 6
+          # (exige CLAMAV_TEST_PORT; una de sus pruebas depende de la velocidad de la máquina y falla a ratos).
+          # ClamAV sí se usa, en su puerto por defecto, para los adjuntos de correo.
           npm --workspace=apps/api run test
       - name: Pruebas de web
         run: npm --workspace=apps/web run test
