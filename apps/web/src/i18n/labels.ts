@@ -128,6 +128,15 @@ const DICTIONARY: Record<string, string> = {
   NO_DECLARADO: 'No declarado',
   DECLARADO: 'Declarado',
   HEARTBEAT_TIMEOUT: 'Desconexión por inactividad',
+  // Fase 11: diccionario KPI y conciliación
+  SIN_DEFINICION_REGISTRADA: 'Sin definición registrada',
+  SIN_PARAMETROS_APROBADOS: 'Faltan parámetros aprobados',
+  SIN_POBLACION: 'Sin casos en el periodo',
+  SIN_FUENTE: 'Sin fuente de datos',
+  SIN_AUTOENVIO: 'Sin autoenvíos',
+  SUPERSEDED: 'Reemplazada',
+  RECONCILED: 'Conciliado',
+  DISCREPANCY: 'Con diferencias',
 
   // Presencia
   AVAILABLE: 'Disponible',

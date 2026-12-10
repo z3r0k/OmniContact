@@ -5,6 +5,8 @@ export interface TenantContext {
   tenantId: string;
   actorId?: string | null;
   correlationId?: string | null;
+  /** Instantánea única para lecturas que deben ser consistentes entre sí (p. ej. conciliación de KPI). */
+  repeatableRead?: boolean;
 }
 
 export interface SessionState {
@@ -154,7 +156,7 @@ export class DatabaseService implements OnModuleDestroy {
   ): Promise<T> {
     const client = await pool.connect();
     try {
-      await client.query('BEGIN');
+      await client.query(ctx.repeatableRead ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN');
       await client.query(
         'SELECT platform.set_tenant_context($1::uuid, $2::uuid, $3::text)',
         [ctx.tenantId, ctx.actorId ?? null, ctx.correlationId ?? null],

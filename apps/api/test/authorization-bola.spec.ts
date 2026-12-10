@@ -335,7 +335,7 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
     expect((await call('get', `/api/v1/work-items/${wi.body.id}/comments`, t.acmeSup)).status).toBe(200);
   });
 
-  it('AUTHZ-05: no existen endpoints de exportación masiva expuestos (analytics.metrics.export no tiene ruta)', async () => {
+  it('AUTHZ-05: no existen endpoints de exportación masiva expuestos (solo las excepciones controladas y auditadas)', async () => {
     const router = expressRouter() as { stack: Array<{ route?: { path: string } }> };
     const exportRoutes = router.stack.filter((l) => l.route && /export|download|dump/i.test(l.route.path)).map((l) => l.route!.path);
     // Única excepción (Fase 3, GAP-M23-001): /api/v1/audit/exports. No entrega datos por la API:
@@ -343,13 +343,16 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
     // en el almacenamiento de evidencias. Cualquier otra ruta de exportación sigue prohibida.
     // Fase 6: descarga de UN original de Knowledge Studio (no masiva): concesión autenticada con permiso de
     // conocimiento + ACL del documento, de un solo uso y auditada; el consumo usa ese token.
+    // Fase 11 (tarea 9 de la especificación): exportación CONTROLADA de KPI. Solo agregados (sin asesores ni
+    // contactos), permiso analytics.metrics.export (sensible: exige MFA), máximo 5000 filas y auditada con SHA-256.
     const allowed = new Set(['/api/v1/audit/exports', '/api/v1/knowledge/versions/:versionId/original/download-grant',
-      '/api/v1/knowledge/downloads/:token']);
+      '/api/v1/knowledge/downloads/:token', '/api/v1/analytics/export']);
     expect(exportRoutes.filter((p) => !allowed.has(p))).toEqual([]);
     const agent = (await login(app.getHttpServer(), 'agente1@acmefin.co', 'acme-fin-co')).body.accessToken as string;
     expect((await request(app.getHttpServer()).post('/api/v1/knowledge/versions/00000000-0000-0000-0000-000000000000/original/download-grant')
       .set(bearer(agent))).status).toBe(403);
     expect((await request(app.getHttpServer()).get('/api/v1/audit/exports').set(bearer(agent))).status).toBe(403);
     expect((await request(app.getHttpServer()).post('/api/v1/audit/exports').set(bearer(agent)).send({})).status).toBe(403);
+    expect((await request(app.getHttpServer()).get('/api/v1/analytics/export').set(bearer(agent))).status).toBe(403);
   });
 });

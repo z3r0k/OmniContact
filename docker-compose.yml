@@ -84,6 +84,8 @@ services:
       - ./database/scripts/37_presence_concurrency_erlang.sql:/docker-entrypoint-initdb.d/26_presence_concurrency_erlang.sql:ro
       # Ingreso con un único cálculo bcrypt (corrige latencia de ~17 s con contraseña errónea)
       - ./database/scripts/38_auth_authenticate_single_hash.sql:/docker-entrypoint-initdb.d/27_auth_authenticate_single_hash.sql:ro
+      # Fase 11: diccionario KPI gobernado, conciliación y origen del dato en conversaciones/casos (seed marcado como demo)
+      - ./database/scripts/39_analytics_kpi_governance.sql:/docker-entrypoint-initdb.d/28_analytics_kpi_governance.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

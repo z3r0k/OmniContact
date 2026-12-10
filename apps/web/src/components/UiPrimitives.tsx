@@ -7,16 +7,16 @@ export function StatusBadge({ status }: { status: string }) {
   let classes = 'bg-slate-100 text-slate-700 border-slate-200';
   let icon: React.ReactNode = <Clock className="h-3 w-3" aria-hidden="true" />;
 
-  if (['ACTIVE', 'PUBLISHED', 'CLOSED', 'RESOLVED', 'COMPLETED', 'PASS', 'ON_TRACK', 'HEALTHY', 'GRANTED', 'APPROVED', 'AVAILABLE', 'CUMPLE', 'APPROVED_BY_TRAINER', 'CALCULADO', 'MEDIDO'].includes(s)) {
+  if (['ACTIVE', 'PUBLISHED', 'CLOSED', 'RESOLVED', 'COMPLETED', 'PASS', 'ON_TRACK', 'HEALTHY', 'GRANTED', 'APPROVED', 'AVAILABLE', 'CUMPLE', 'APPROVED_BY_TRAINER', 'CALCULADO', 'MEDIDO', 'RECONCILED'].includes(s)) {
     classes = 'bg-emerald-50 text-emerald-700 border-emerald-200';
     icon = <CheckCircle2 className="h-3 w-3" aria-hidden="true" />;
   } else if (['IN_PROGRESS', 'ASSIGNED', 'IN_REVIEW', 'CALIBRATED', 'BOT_ACTIVE', 'LEVEL_A_AUTO_SEND'].includes(s)) {
     classes = 'bg-indigo-50 text-indigo-700 border-indigo-200';
     icon = <Sparkles className="h-3 w-3" aria-hidden="true" />;
-  } else if (['OPEN', 'PENDING', 'WAITING_HUMAN', 'QUEUED', 'AT_RISK', 'MEDIUM', 'DRAFT', 'LEVEL_B_ASSISTED', 'EXPIRED', 'BREAK', 'ACW', 'ESCALATED', 'NO_VERIFICADO', 'ACKNOWLEDGED', 'RECOMMENDED', 'INSUFFICIENT_HISTORY', 'SIN_UMBRAL_APROBADO', 'INDETERMINADO', 'SIN_OBJETIVO_DECLARADO', 'NO_DISPONIBLE'].includes(s)) {
+  } else if (['OPEN', 'PENDING', 'WAITING_HUMAN', 'QUEUED', 'AT_RISK', 'MEDIUM', 'DRAFT', 'LEVEL_B_ASSISTED', 'EXPIRED', 'BREAK', 'ACW', 'ESCALATED', 'NO_VERIFICADO', 'ACKNOWLEDGED', 'RECOMMENDED', 'INSUFFICIENT_HISTORY', 'SIN_UMBRAL_APROBADO', 'INDETERMINADO', 'SIN_OBJETIVO_DECLARADO', 'NO_DISPONIBLE', 'SUPERSEDED'].includes(s)) {
     classes = 'bg-amber-50 text-amber-800 border-amber-200';
     icon = <AlertTriangle className="h-3 w-3" aria-hidden="true" />;
-  } else if (['HIGH', 'URGENT', 'CRITICAL', 'BREACHED', 'ABANDONED', 'FAILED', 'REVOKED', 'DISPUTED', 'LEVEL_C_HUMAN_ONLY', 'LEVEL_D_BLOCKED', 'NO_CUMPLE'].includes(s)) {
+  } else if (['HIGH', 'URGENT', 'CRITICAL', 'BREACHED', 'ABANDONED', 'FAILED', 'REVOKED', 'DISPUTED', 'LEVEL_C_HUMAN_ONLY', 'LEVEL_D_BLOCKED', 'NO_CUMPLE', 'DISCREPANCY'].includes(s)) {
     classes = 'bg-rose-50 text-rose-700 border-rose-200';
     icon = s === 'CRITICAL' ? <ShieldAlert className="h-3 w-3" aria-hidden="true" /> : <XCircle className="h-3 w-3" aria-hidden="true" />;
   }

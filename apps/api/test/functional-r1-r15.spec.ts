@@ -241,9 +241,11 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     ]);
 
     expect(overview.status).toBe(200);
-    expect(overview.body.kpis.totalConversations).toBeGreaterThanOrEqual(20);
+    // Fase 11: la semilla ya no cuenta como operación; aparece aparte como demostración
+    expect(overview.body.demo.totalConversations).toBeGreaterThanOrEqual(20);
+    expect(Array.isArray(overview.body.kpis)).toBe(true);
     expect(aiMetrics.status).toBe(200);
-    expect(aiMetrics.body.items.length).toBeGreaterThan(0);
+    expect(Array.isArray(aiMetrics.body.items)).toBe(true);
     expect(wfm.status).toBe(200);
     expect(wfm.body.demo.accuracy.length).toBeGreaterThanOrEqual(2); // seed marcado como demo, separado del operativo
     expect(qa.status).toBe(200);
