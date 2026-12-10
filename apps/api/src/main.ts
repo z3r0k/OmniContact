@@ -1,12 +1,17 @@
 import './load-env';
+// Fase 12: OpenTelemetry antes que cualquier otro módulo (las instrumentaciones parchean al cargar)
+import { shutdownTelemetry } from './observability/otel';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { randomUUID } from 'crypto';
+import { context, trace } from '@opentelemetry/api';
+import { getRPCMetadata } from '@opentelemetry/core';
 import { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
+import { httpCors, parseTrustProxy } from './common/http-edge';
 import { CorrelationInterceptor } from './common/interceptors/correlation.interceptor';
 
 
@@ -17,14 +22,10 @@ export async function createConfiguredApp() {
   });
 
   app.use(helmet({ contentSecurityPolicy: false }));
-  app.enableCors({
-    // Nunca '*' con credenciales: lista explícita de orígenes (Blueprint §19.2 CORS)
-    origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://localhost:4173').split(','),
-    credentials: true,
-    exposedHeaders: ['x-correlation-id'],
-  });
+  // Lista explícita de orígenes para la aplicación; el widget de chat web se autoriza por cuenta de canal
+  app.enableCors(httpCors);
 
-  app.getHttpAdapter().getInstance().set('trust proxy', process.env.TRUST_PROXY === 'true');
+  app.getHttpAdapter().getInstance().set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
   // Correlation ID como middleware: se asigna ANTES de los guards de autenticación,
   // de modo que la auditoría y los errores de requests autenticados conserven la trazabilidad (M26).
   app.use((req: Request & { correlationId?: string }, res: Response, next: NextFunction) => {
@@ -32,6 +33,9 @@ export async function createConfiguredApp() {
     const id = typeof incoming === 'string' && /^[\w.:-]{8,100}$/.test(incoming.trim()) ? incoming.trim() : randomUUID();
     req.correlationId = id;
     res.setHeader('x-correlation-id', id);
+    // Fase 12: el correlation ID (validado arriba: [\w.:-]{8,100}) une logs, auditoría y trazas.
+    // Se marca el span HTTP raíz (metadatos RPC de la instrumentación http), no el del middleware.
+    (getRPCMetadata(context.active())?.span ?? trace.getActiveSpan())?.setAttribute('omnicontact.correlation_id', id);
     next();
   });
 
@@ -58,6 +62,21 @@ async function bootstrap() {
   const port = Number(process.env.API_PORT ?? 3001);
   await app.listen(port);
   console.log(`OmniContact API lista en http://localhost:${port} (Swagger: http://localhost:${port}/api/docs)`);
+  // Fase 12: apagado ordenado (despliegue rolling / docker stop): deja de aceptar peticiones,
+  // cierra pools y conexiones, vacía la telemetría y termina con código 0.
+  let stopping = false;
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'info', component: 'api', event: 'api.shutdown', signal }));
+    const force = setTimeout(() => process.exit(1), 15_000);
+    force.unref();
+    await app.close().catch(() => undefined);
+    await shutdownTelemetry();
+    process.exit(0);
+  };
+  process.once('SIGTERM', (s) => void shutdown(s));
+  process.once('SIGINT', (s) => void shutdown(s));
 }
 
 if (require.main === module) {

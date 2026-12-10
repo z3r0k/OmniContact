@@ -353,14 +353,17 @@ describe('Fase 4 — PQRS, calendarios hábiles y SLA (API, worker y base reales
     expect(resp.status, JSON.stringify(resp.body)).toBe(201);
     expect(resp.body.communication.delivery_status).toBe('RECORDED_NOT_SENT');
     expect(resp.body.communication.content_sha256).toBe(createHash('sha256').update('Respuesta a su reclamo\nTexto sintético de respuesta.').digest('hex'));
-    expect(resp.body.sla.first_responded_at).not.toBeNull();
-    const [si] = await q<{ first_response_met: boolean }>(`SELECT first_response_met FROM cases.sla_instances WHERE case_id = $1`, [c.id]);
-    expect(si.first_response_met).toBe(true);
+    // F13-07 (decisión 2026-12-10): registrar el texto no cumple el plazo; lo cumple el envío aceptado
+    const met = async () => (await q<{ first_response_met: boolean | null }>(`SELECT first_response_met FROM cases.sla_instances WHERE case_id = $1`, [c.id]))[0].first_response_met;
+    expect(resp.body.sla.first_responded_at).toBeNull();
+    expect(await met()).toBeNull();
 
     const commId = resp.body.communication.id;
     const ev = (status: string, extra: object = {}) =>
       api(sup).post(`/api/v1/cases/${c.id}/communications/${commId}/delivery-events`, { status, ...extra });
     expect((await ev('SENT', { providerName: 'correo-manual', providerMessageId: `<msg-${run}@sintetico>` })).status).toBe(201);
+    expect(await met()).toBe(true);
+    expect((await ev('DELIVERED', { occurredAt: '2099-01-01T00:00:00Z' })).status).toBe(409); // fecha futura
     const delivered = await ev('DELIVERED', { evidenceSha256: 'a'.repeat(64), evidenceRef: 'acuse-sintetico' });
     expect(delivered.status).toBe(201);
     expect(delivered.body.communication.delivery_status).toBe('DELIVERED');

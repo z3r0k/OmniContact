@@ -7,6 +7,7 @@ import { classifyError } from './errors';
 import { MessagingLogger, safeErrorMessage } from './log';
 import { assertConsumerTopology, ConsumerTopology, dlqName, retryQueueName } from './topology';
 import { WorkerDb } from './worker-db';
+import { m as otelMetrics } from '../observability/metrics';
 
 export interface EventHandler {
   readonly topology: ConsumerTopology;
@@ -133,6 +134,7 @@ export class EventConsumer {
     this.inFlight += 1;
     try {
       const outcome = await this.process(pub, msg);
+      otelMetrics().consumerOutcome.add(1, { consumer: this.name, outcome });
       if (outcome === 'REQUEUED') {
         // Pausa antes de devolverlo: evita un bucle sin espera mientras la base o el broker están caídos.
         await new Promise((r) => setTimeout(r, backoffWithJitter(2, this.config.retryBaseMs, this.config.retryMaxMs)));

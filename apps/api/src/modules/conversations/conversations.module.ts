@@ -9,6 +9,7 @@ import {
   Module,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -25,7 +26,7 @@ import { enqueueDomainEvent } from '../../messaging/domain-events';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebchatGateway } from '../../realtime/webchat.gateway';
 import { enqueueOutboundDelivery } from '../../channels/outbound-queue';
-import { evaluateCandidates, loadConversationForRouting, loadPublishedPolicy } from '../../routing/candidates';
+import { evaluateCandidates, loadConversationForRouting, loadPublishedPolicy, loadQueue } from '../../routing/candidates';
 import { DEFAULT_HARD_RULES, overrideBlockers } from '../../routing/hard-rules';
 import { setAssignmentSource } from '../../routing/assignment-source';
 
@@ -39,6 +40,40 @@ const messageSchema = z.object({
     parameters: z.array(z.string().max(1000)).max(20).default([]),
   }).optional(),
 });
+
+const MESSAGE_PAGE = 100;
+const messageCursorSchema = z.tuple([z.string().regex(/^\d{1,16}$/), z.string().uuid()]);
+type MessageCursor = z.infer<typeof messageCursorSchema>;
+
+function parseMessageCursor(raw: unknown): MessageCursor {
+  try {
+    return messageCursorSchema.parse(JSON.parse(Buffer.from(String(raw), 'base64url').toString('utf8')));
+  } catch {
+    throw new BadRequestException('El cursor de mensajes no es válido');
+  }
+}
+
+/**
+ * Selecciona los mensajes MÁS RECIENTES y los devuelve en orden cronológico (F13-03).
+ * Si hay anteriores, `before` permite pedirlos. El cursor lleva la marca en microsegundos (un Date de JS
+ * los pierde) y desempata por id, para no saltar ni repetir mensajes con la misma marca.
+ */
+async function loadMessagePage(client: PoolClient, conversationId: string, before: MessageCursor | null) {
+  const r = await client.query<{ id: string; sent_at_us: string }>(
+    `SELECT id, direction, sender_type, content_type, body_text, sent_at, ai_interaction_id, (extract(epoch FROM sent_at) * 1000000)::bigint::text AS sent_at_us
+       FROM conversation.messages
+      WHERE conversation_id = $1 ${before ? `AND (sent_at, id) < (timestamptz 'epoch' + $3::bigint * interval '1 microsecond', $4::uuid)` : ''}
+      ORDER BY sent_at DESC, id DESC LIMIT $2`,
+    [conversationId, MESSAGE_PAGE + 1, ...(before ?? [])],
+  );
+  const hasMore = r.rows.length > MESSAGE_PAGE;
+  const rows = r.rows.slice(0, MESSAGE_PAGE).reverse();
+  const items = rows.map(({ sent_at_us: _us, ...m }) => m);
+  return {
+    items,
+    page: { hasMore, before: hasMore ? Buffer.from(JSON.stringify([rows[0].sent_at_us, rows[0].id])).toString('base64url') : null },
+  };
+}
 
 const assignSchema = z.object({
   assignedUserId: z.string().uuid(),
@@ -217,11 +252,7 @@ export class ConversationsService {
         }
         await recordSensitiveRead(client, user, 'CONVERSATION_VIEWED', 'conversation.conversations', id);
 
-        const messages = await client.query(
-          `SELECT id, direction, sender_type, content_type, body_text, sent_at, ai_interaction_id
-           FROM conversation.messages WHERE conversation_id = $1 ORDER BY sent_at ASC LIMIT 100`,
-          [id],
-        );
+        const messages = await loadMessagePage(client, id, null);
         const aiInteractions = await client.query(
           `SELECT ai.id, ai.intent, ai.risk_level, ai.automation_level, ai.proposed_action,
                   ai.answer_draft, ai.final_sent_text, ai.groundedness_score, ai.auto_sent,
@@ -276,13 +307,31 @@ export class ConversationsService {
         return {
           conversation: convRes.rows[0],
           handoffs: handoffs.rows,
-          messages: messages.rows,
+          messages: messages.items,
+          messagesPage: messages.page,
           aiInteractions: aiInteractions.rows,
           workItems: workItems.rows,
           acw: acw.rows[0] ?? null,
           sentimentEvents: sentiment.rows,
           transcripts: transcripts.rows,
         };
+      },
+    );
+  }
+
+  /** Mensajes anteriores a un cursor. Mismo alcance que el detalle y la misma auditoría de lectura. */
+  async olderMessages(user: AuthUser, id: string, before: string) {
+    const cursor = parseMessageCursor(before);
+    return this.db.withTenantTx(
+      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
+      async (client) => {
+        const scope = agentScopeSql(user, 'cv', 2);
+        const visible = await client.query(
+          `SELECT 1 FROM conversation.conversations cv WHERE cv.id = $1 ${scope ? `AND ${scope}` : ''}`, scope ? [id, user.userId] : [id]);
+        if (!visible.rows[0]) throw new NotFoundException(`Conversación ${id} no encontrada en este tenant`);
+        await recordSensitiveRead(client, user, 'CONVERSATION_VIEWED', 'conversation.conversations', id);
+        const r = await loadMessagePage(client, id, cursor);
+        return { messages: r.items, messagesPage: r.page };
       },
     );
   }
@@ -440,6 +489,8 @@ export class ConversationsService {
         const conv = await loadConversationForRouting(client, conversationId, true);
         if (['RESOLVED', 'CLOSED', 'ABANDONED'].includes(conv.status)) throw new ConflictException(`La conversación está ${conv.status}`);
         const targetQueue = body.toQueueId ?? conv.queue_id;
+        // F13-08: con el candado de enrutamiento tomado, nadie deja conversaciones en una cola que se está desactivando
+        if (body.toQueueId) await loadQueue(client, body.toQueueId, conv.channel_type);
         let targetWarnings: string[] = [];
         if (body.toUserId) {
           const policy = await loadPublishedPolicy(client);
@@ -619,6 +670,13 @@ export class ConversationsController {
   @ApiOperation({ summary: 'Detalle completo de conversación, timeline, citas IA, ACW y bloqueos' })
   getById(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getById(user, id);
+  }
+
+  @Get(':id/messages')
+  @RequirePermissions(PERMISSIONS.INBOX_HANDLE, PERMISSIONS.CONVERSATION_MONITOR)
+  @ApiOperation({ summary: 'Página de mensajes anteriores a un cursor (messagesPage.before)' })
+  olderMessages(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('before') before: string) {
+    return this.service.olderMessages(user, id, before);
   }
 
   @Get(':id/timeline')

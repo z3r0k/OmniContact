@@ -20,10 +20,12 @@ import { PERMISSIONS, RequirePermissions } from '../../auth/permissions';
 import { DatabaseService } from '../../database/database.service';
 import { enqueueDomainEvent } from '../../messaging/domain-events';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
-import { EvaluatedCandidate, evaluateCandidates, loadConversationForRouting, loadPublishedPolicy, loadQueue } from '../../routing/candidates';
+import { evaluateCandidates, loadConversationForRouting, loadPublishedPolicy, selectQueueAndCandidates } from '../../routing/candidates';
 import { configSha256, overrideBlockers, rankEligible, ROUTING_ENGINE_ID } from '../../routing/hard-rules';
 import { changePresence, heartbeat, heartbeatTimeoutSec as heartbeatTimeoutSecValue } from '../../workforce/presence';
 import { setAssignmentSource } from '../../routing/assignment-source';
+import { RoutingAdminController } from './routing-admin.controller';
+import { RoutingAdminService } from './routing-admin.service';
 
 /**
  * M13 Colas/presencia + M14 Smart Routing (Blueprint §8) — Fase 9.
@@ -96,52 +98,7 @@ export class RoutingService {
         }
         const cfg = policy.config;
 
-        // Colas candidatas: la indicada, la actual o las activas que atienden el canal (por prioridad).
-        const queueIds: string[] = [];
-        if (body.queueId) {
-          const q = await loadQueue(client, body.queueId, c.channel_type);
-          if (!q.facts.servesChannel) throw new BadRequestException(`La cola indicada no atiende el canal ${c.channel_type}`);
-          queueIds.push(body.queueId);
-        } else if (c.queue_id) queueIds.push(c.queue_id);
-        else {
-          const qs = await client.query<{ id: string }>(
-            `SELECT id FROM workforce.queues
-             WHERE is_active = true AND $1::channel.channel_type = ANY(channel_types)
-             ORDER BY priority_weight DESC NULLS LAST, name, id LIMIT 5`,
-            [c.channel_type],
-          );
-          queueIds.push(...qs.rows.map((q) => q.id));
-        }
-        if (queueIds.length === 0) {
-          throw new BadRequestException(`No existe una cola activa que atienda el canal ${c.channel_type}`);
-        }
-
-        let selectedQueue = queueIds[0];
-        let candidates: EvaluatedCandidate[] = [];
-        for (const qid of queueIds) {
-          const evals = await evaluateCandidates(client, c, qid, cfg);
-          if (candidates.length === 0) { candidates = evals; selectedQueue = qid; }
-          if (evals.some((e) => e.eligible)) { candidates = evals; selectedQueue = qid; break; }
-        }
-
-        // SLA: sin elegibles y espera superada → desbordamiento determinista a la cola de overflow
-        let overflowFrom: string | null = null;
-        const reasonExtra: string[] = [];
-        if (!candidates.some((e) => e.eligible) && cfg.slaOverflow) {
-          const q = await loadQueue(client, selectedQueue, c.channel_type);
-          if (q.max_wait_sec && c.waited_sec > q.max_wait_sec) {
-            reasonExtra.push('SLA_MAX_WAIT_EXCEEDED');
-            if (q.overflow_queue_id) {
-              const ovQ = await loadQueue(client, q.overflow_queue_id, c.channel_type);
-              if (ovQ.facts.servesChannel) {
-                overflowFrom = selectedQueue;
-                selectedQueue = q.overflow_queue_id;
-                candidates = await evaluateCandidates(client, c, selectedQueue, cfg);
-                reasonExtra.push('SLA_OVERFLOW_QUEUE');
-              } else reasonExtra.push('OVERFLOW_QUEUE_DOES_NOT_SERVE_CHANNEL');
-            } else reasonExtra.push('NO_OVERFLOW_QUEUE_CONFIGURED');
-          }
-        }
+        const { selectedQueue, candidates, overflowFrom, reasonExtra } = await selectQueueAndCandidates(client, c, cfg, body.queueId);
 
         const eligible = rankEligible(candidates);
         const winner = eligible[0] ?? null;
@@ -482,8 +439,8 @@ export class RoutingController {
 }
 
 @Module({
-  controllers: [RoutingController],
-  providers: [RoutingService],
+  controllers: [RoutingController, RoutingAdminController],
+  providers: [RoutingService, RoutingAdminService],
   exports: [RoutingService],
 })
 export class RoutingModule {}

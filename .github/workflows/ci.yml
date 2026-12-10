@@ -1,0 +1,144 @@
+# CI de OmniContact (Fase 12). Bloquea: typecheck, control de migraciones, pruebas de API y web,
+# build, secretos en el historial, vulnerabilidades CRÍTICAS en dependencias de producción y
+# CRÍTICAS con arreglo en las imágenes, y el smoke test de los contenedores.
+# No despliega nada. Todos los secretos son efímeros y aleatorios por corrida (nunca del repositorio).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  TRIVY_IMAGE: aquasec/trivy:0.58.1
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+
+jobs:
+  security:
+    name: Secretos y dependencias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0            # gitleaks revisa todo el historial
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Secretos en el historial (gitleaks, salida redactada)
+        run: docker run --rm -v "$PWD":/repo:ro "$GITLEAKS_IMAGE" git /repo --redact --no-banner --exit-code 1
+      - name: SCA — bloquea CRÍTICAS en dependencias de producción
+        run: npm audit --omit=dev --audit-level=critical
+      - name: SCA — informe completo (no bloquea; riesgos aceptados en docs/runbooks/ci-cd.md)
+        if: always()
+        run: |
+          {
+            echo "### npm audit (producción)"; echo '```'
+            npm audit --omit=dev || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-test:
+    name: Typecheck, pruebas, build e imágenes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Instalación reproducible (lockfile)
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck (API y web)
+        run: |
+          npm --workspace=apps/api run typecheck
+          npm --workspace=apps/web run typecheck
+      - name: Migraciones — reversión, montaje y fase contract aprobada
+        run: deploy/ci/check-migrations.sh
+
+      - name: Secretos efímeros de la corrida (.env local del runner)
+        run: |
+          umask 077
+          : > .env
+          for k in POSTGRES_PASSWORD OMNICONTACT_MIGRATOR_PASSWORD OMNICONTACT_APP_PASSWORD OMNICONTACT_WORKER_PASSWORD \
+                   OMNICONTACT_ANALYTICS_PASSWORD OMNICONTACT_AUDITOR_PASSWORD RABBITMQ_PASSWORD PGBACKREST_REPO1_CIPHER_PASS; do
+            v=$(openssl rand -hex 24); echo "::add-mask::$v"
+            echo "$k=$v" >> .env; echo "$k=$v" >> "$GITHUB_ENV"
+          done
+          printf '%s\n' POSTGRES_DB=omnicontact POSTGRES_USER=postgres POSTGRES_PORT=5432 \
+            RABBITMQ_USER=omnicontact_ci RABBITMQ_VHOST=omnicontact >> .env
+          mkdir -p "$HOME/omnicontact-backups/pgbackrest" "$HOME/.omnicontact"
+          sudo chown 999:999 "$HOME/omnicontact-backups/pgbackrest"
+      - name: Instalación limpia de la infraestructura (compose, todas las migraciones)
+        run: docker compose up -d --build --wait --wait-timeout 420 postgres rabbitmq
+      - name: Pruebas de API (unidad + integración contra PostgreSQL y RabbitMQ efímeros)
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "5432"
+          AUDIT_DESTRUCTIVE_TESTS: "1"
+        run: |
+          export TEST_DB_SUPERUSER_PASSWORD="$POSTGRES_PASSWORD"
+          export RABBITMQ_TEST_URL="amqp://omnicontact_ci:${RABBITMQ_PASSWORD}@127.0.0.1:5672/omnicontact"
+          # ClamAV, GreenMail y proveedores de IA reales no se levantan en CI: sus pruebas se OMITEN (se ven como skipped).
+          npm --workspace=apps/api run test
+      - name: Pruebas de web
+        run: npm --workspace=apps/web run test
+      - name: Build (API y web)
+        run: npm run build
+
+      - name: Imágenes de contenedor
+        run: |
+          docker build -f deploy/docker/api.Dockerfile -t omnicontact/api:ci .
+          docker build -f deploy/docker/web.Dockerfile -t omnicontact/web:ci .
+      - name: Escaneo de imágenes — bloquea CRÍTICAS con arreglo disponible
+        run: |
+          for img in omnicontact/api:ci omnicontact/web:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image --quiet \
+              --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$img"
+          done
+      - name: SBOM CycloneDX de las imágenes
+        if: always()
+        run: |
+          mkdir -p sbom
+          for img in api web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom":/out "$TRIVY_IMAGE" image --quiet \
+              --format cyclonedx --output "/out/omnicontact-$img.cdx.json" "omnicontact/$img:ci" || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: sbom
+          path: sbom/
+          retention-days: 30
+      - name: Smoke test de los contenedores (API + web detrás de nginx)
+        run: |
+          docker tag omnicontact/api:ci omnicontact/api:dev
+          docker tag omnicontact/web:ci omnicontact/web:dev
+          docker compose --profile app up -d --no-build --wait --wait-timeout 180 api web
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsS http://127.0.0.1:8080/api/v1/health | grep -q '"status":"ok"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/conversations)" = "401"
+          # El frontal reenvía los canales a la API (401/400 de la API; nunca el 405 ni el HTML de nginx)
+          code() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "$@"; }
+          test "$(code http://127.0.0.1:8080/webhooks/inbound/00000000-0000-4000-8000-000000000000)" = "401"
+          test "$(code http://127.0.0.1:8080/webchat/v1/sessions)" = "400"
+          # Inventar X-Forwarded-For no elude el límite por IP (20/min)
+          for i in $(seq 1 24); do last=$(code -H "X-Forwarded-For: 203.0.113.$i" http://127.0.0.1:8080/webchat/v1/sessions); done
+          test "$last" = "429"
+      - name: Logs de contenedores (si falla; sin secretos)
+        if: failure()
+        run: docker compose --profile app logs --no-color --tail 200 | sed -E 's#(amqps?://)[^@]*@#\1***@#g'

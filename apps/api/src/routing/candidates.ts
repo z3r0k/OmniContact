@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PERMISSIONS } from '../auth/permissions';
 import {
@@ -144,8 +144,8 @@ export async function evaluateCandidates(
     channelType: conv.channel_type, language: conv.detected_language, classification: conv.data_classification, jurisdiction: conv.jurisdiction,
   };
   return rows.rows.map((r) => {
-    const channelCap = conv.channel_type === 'TELEPHONY' || conv.channel_type === 'VOICEBOT' ? r.max_calls
-      : conv.channel_type === 'EMAIL' ? r.max_emails : r.max_chats;
+    const [channelCap, channelLoad] = conv.channel_type === 'TELEPHONY' || conv.channel_type === 'VOICEBOT' ? [r.max_calls, r.voice]
+      : conv.channel_type === 'EMAIL' ? [r.max_emails, r.email] : [r.max_chats, r.chat];
     const abac = r.abac_attributes ?? {};
     const facts: CandidateFacts = {
       membershipActive: r.membership_status === 'ACTIVE',
@@ -156,6 +156,7 @@ export async function evaluateCandidates(
       usedCapacity: weightedLoad(r.voice, r.chat, r.email),
       maxCapacity: Number(r.max_capacity_score ?? 0),
       channelCapacity: channelCap,
+      channelLoad,
       certifiedSkillIds: r.certified_skill_ids ?? [],
       certifiedSkillCodes: r.certified_skill_codes ?? [],
       avgProficiency: r.avg_proficiency !== null ? Number(r.avg_proficiency) : null,
@@ -166,4 +167,63 @@ export async function evaluateCandidates(
     const ev = evaluateCandidate(convFacts, qf, facts, cfg);
     return { userId: r.user_id, fullName: r.full_name, usedCapacity: facts.usedCapacity, ...ev };
   });
+}
+
+export interface QueueSelection {
+  selectedQueue: string;
+  candidates: EvaluatedCandidate[];
+  overflowFrom: string | null;
+  reasonExtra: string[];
+}
+
+/**
+ * Cola y candidatos para una conversación con una configuración dada. Lo usan la decisión real, el modo
+ * sombra y la simulación de una política, de modo que la simulación ejercita el mismo camino. Solo lee.
+ */
+export async function selectQueueAndCandidates(client: PoolClient, c: ConversationRow, cfg: HardRulesConfig, requestedQueueId?: string): Promise<QueueSelection> {
+  // Colas candidatas: la indicada, la actual o las activas que atienden el canal (por prioridad).
+  const queueIds: string[] = [];
+  if (requestedQueueId) {
+    const q = await loadQueue(client, requestedQueueId, c.channel_type);
+    if (!q.facts.servesChannel) throw new BadRequestException(`La cola indicada no atiende el canal ${c.channel_type}`);
+    queueIds.push(requestedQueueId);
+  } else if (c.queue_id) queueIds.push(c.queue_id);
+  else {
+    const qs = await client.query<{ id: string }>(
+      `SELECT id FROM workforce.queues
+       WHERE is_active = true AND $1::channel.channel_type = ANY(channel_types)
+       ORDER BY priority_weight DESC NULLS LAST, name, id LIMIT 5`,
+      [c.channel_type],
+    );
+    queueIds.push(...qs.rows.map((q) => q.id));
+  }
+  if (queueIds.length === 0) throw new BadRequestException(`No existe una cola activa que atienda el canal ${c.channel_type}`);
+
+  let selectedQueue = queueIds[0];
+  let candidates: EvaluatedCandidate[] = [];
+  for (const qid of queueIds) {
+    const evals = await evaluateCandidates(client, c, qid, cfg);
+    if (candidates.length === 0) { candidates = evals; selectedQueue = qid; }
+    if (evals.some((e) => e.eligible)) { candidates = evals; selectedQueue = qid; break; }
+  }
+
+  // SLA: sin elegibles y espera superada → desbordamiento determinista a la cola de overflow
+  let overflowFrom: string | null = null;
+  const reasonExtra: string[] = [];
+  if (!candidates.some((e) => e.eligible) && cfg.slaOverflow) {
+    const q = await loadQueue(client, selectedQueue, c.channel_type);
+    if (q.max_wait_sec && c.waited_sec > q.max_wait_sec) {
+      reasonExtra.push('SLA_MAX_WAIT_EXCEEDED');
+      if (q.overflow_queue_id) {
+        const ovQ = await loadQueue(client, q.overflow_queue_id, c.channel_type);
+        if (ovQ.facts.servesChannel) {
+          overflowFrom = selectedQueue;
+          selectedQueue = q.overflow_queue_id;
+          candidates = await evaluateCandidates(client, c, selectedQueue, cfg);
+          reasonExtra.push('SLA_OVERFLOW_QUEUE');
+        } else reasonExtra.push('OVERFLOW_QUEUE_DOES_NOT_SERVE_CHANNEL');
+      } else reasonExtra.push('NO_OVERFLOW_QUEUE_CONFIGURED');
+    }
+  }
+  return { selectedQueue, candidates, overflowFrom, reasonExtra };
 }

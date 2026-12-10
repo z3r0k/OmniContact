@@ -1,6 +1,10 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
+import { registerPoolGauges } from '../observability/metrics';
+import { guardPool } from './pool-guard';
+import { currentTraceparent } from '../observability/trace-context';
+
 export interface TenantContext {
   tenantId: string;
   actorId?: string | null;
@@ -27,6 +31,12 @@ export class DatabaseService implements OnModuleDestroy {
     const host = process.env.POSTGRES_HOST ?? 'localhost';
     const port = Number(process.env.POSTGRES_PORT ?? 5432);
     const database = process.env.POSTGRES_DB ?? 'omnicontact';
+    // Fase 12: las contraseñas de respaldo solo existen para desarrollo local; en producción se exigen.
+    if (process.env.NODE_ENV === 'production') {
+      for (const k of ['OMNICONTACT_APP_PASSWORD', 'OMNICONTACT_ANALYTICS_PASSWORD', 'OMNICONTACT_AUDITOR_PASSWORD']) {
+        if (!process.env[k]) throw new Error(`${k} es obligatoria en producción (gestor de secretos)`);
+      }
+    }
 
     // Rol operativo (NOBYPASSRLS, statement_timeout=15s, append-only en audit)
     this.appPool = new Pool({
@@ -60,6 +70,13 @@ export class DatabaseService implements OnModuleDestroy {
       max: 5,
       idleTimeoutMillis: 30000,
     });
+
+    guardPool('app', this.appPool);
+    guardPool('analytics', this.analyticsPool);
+    guardPool('auditor', this.auditorPool);
+    registerPoolGauges('app', this.appPool);
+    registerPoolGauges('analytics', this.analyticsPool);
+    registerPoolGauges('auditor', this.auditorPool);
   }
 
   /**
@@ -157,9 +174,10 @@ export class DatabaseService implements OnModuleDestroy {
     const client = await pool.connect();
     try {
       await client.query(ctx.repeatableRead ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN');
+      // Fase 12: el traceparent viaja en la misma consulta; el trigger de la Outbox lo copia a cada evento.
       await client.query(
-        'SELECT platform.set_tenant_context($1::uuid, $2::uuid, $3::text)',
-        [ctx.tenantId, ctx.actorId ?? null, ctx.correlationId ?? null],
+        "SELECT platform.set_tenant_context($1::uuid, $2::uuid, $3::text), set_config('app.traceparent', $4::text, true)",
+        [ctx.tenantId, ctx.actorId ?? null, ctx.correlationId ?? null, currentTraceparent()],
       );
       const result = await fn(client);
       await client.query('COMMIT');

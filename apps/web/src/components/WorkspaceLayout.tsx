@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   Radio,
+  Route,
   ShieldCheck,
   TrendingUp,
   UserCog,
@@ -69,7 +70,8 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { to: '/workspace/admin/users', label: 'Usuarios', hint: 'Altas, bajas y accesos', icon: UserCog, perms: ['iam.users.manage'] },
       { to: '/workspace/admin/roles', label: 'Roles y permisos', hint: 'Qué puede hacer cada rol', icon: KeyRound, perms: ['iam.roles.manage'] },
-      { to: '/workspace/admin/channels', label: 'Canales y asistente virtual', hint: 'Conexiones, IA y enrutamiento', icon: Radio, perms: ['channel.accounts.manage', 'ai.policies.manage'] },
+      { to: '/workspace/admin/channels', label: 'Canales y asistente virtual', hint: 'Conexiones y asistente virtual', icon: Radio, perms: ['channel.accounts.manage', 'ai.policies.manage'] },
+      { to: '/workspace/admin/routing', label: 'Colas y habilidades', hint: 'Colas, equipo, habilidades y reparto', icon: Route, perms: ['routing.queues.manage', 'routing.policies.manage', 'routing.policies.approve'] },
       { to: '/workspace/admin/audit', label: 'Auditoría y seguridad', hint: 'Bitácora inalterable', icon: ShieldCheck, perms: ['audit.events.read'] },
     ],
   },

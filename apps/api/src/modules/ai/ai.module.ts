@@ -43,6 +43,7 @@ import { AcwController, AcwService } from './acw';
 import { copilotAdvisories } from '../../ai/copilot-advisories';
 import { checkChannelDraft, resolveChannelAgent } from '../../channels/channel-agents';
 import { aggregate, AnswerLike, CaseResult, loadGoldenSet, reproducibleView, scoreCase } from '../../ai/evaluation';
+import { m as otelMetrics } from '../../observability/metrics';
 
 /**
  * M07 Orquestador IA + M09 RAG + M16 Copiloto + M17 ACW (Fase 7).
@@ -603,6 +604,16 @@ export class AiService {
             user.correlationId,
           ],
         );
+
+        // Fase 12: métricas de IA (sin tenant ni contenido; atributos de baja cardinalidad)
+        const aiAttrs = { mode, engine_mode: gen.engineMode, provider: providerUsed?.provider_code ?? 'none', outcome: decision.abstained ? 'ABSTAINED' : decision.level };
+        otelMetrics().aiRequests.add(1, aiAttrs);
+        otelMetrics().aiLatency.record(latencyMs, { mode, engine_mode: gen.engineMode });
+        if (usage) {
+          otelMetrics().aiTokens.add(usage.inputTokens ?? 0, { direction: 'input', provider: aiAttrs.provider });
+          otelMetrics().aiTokens.add(usage.outputTokens ?? 0, { direction: 'output', provider: aiAttrs.provider });
+        }
+        if (cost.costUsd !== null) otelMetrics().aiCost.add(cost.costUsd, { provider: aiAttrs.provider, mode });
 
         this.logger.log(JSON.stringify({
           event: 'ai.answer', correlationId: user.correlationId, tenantId: user.tenantId, interactionId: interaction.id, mode,

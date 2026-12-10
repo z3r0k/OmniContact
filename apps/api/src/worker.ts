@@ -1,4 +1,6 @@
 import './load-env';
+// Fase 12: OpenTelemetry antes que cualquier otro módulo (las instrumentaciones parchean al cargar)
+import { shutdownTelemetry } from './observability/otel';
 import { AuditCheckpointService, loadAuditJobOptions } from './audit/checkpoint-service';
 import { loadEvidenceStoreFromEnv } from './audit/evidence-store';
 import { loadSignerFromEnv } from './audit/signer';
@@ -52,6 +54,7 @@ async function main(): Promise<void> {
     consoleLogger.log('info', 'worker.shutdown', { signal });
     await runtime.stop();
     await db.close();
+    await shutdownTelemetry(); // vacía trazas/métricas pendientes
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

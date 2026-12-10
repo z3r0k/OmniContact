@@ -1,0 +1,37 @@
+# Reglas de alerta — BORRADOR (Fase 12). Los umbrales NO son SLO aprobados: son valores
+# iniciales para desarrollo y deben ajustarse con Operaciones/SRE (docs/runbooks/slo-bia-rto-rpo.md).
+groups:
+  - name: omnicontact-mensajeria
+    rules:
+      - alert: OutboxEstancada
+        expr: max(omnicontact_outbox_oldest_pending_age_seconds) > 300
+        for: 5m
+        labels: { severity: warning, estado: borrador }
+        annotations:
+          summary: "Evento pendiente de publicar hace más de 5 min"
+          runbook: docs/runbooks/caida-rabbitmq.md
+      - alert: MensajesEnDLQ
+        expr: max(omnicontact_dlq_messages) > 0
+        for: 10m
+        labels: { severity: warning, estado: borrador }
+        annotations:
+          summary: "Hay mensajes en dead letter sin resolver"
+          runbook: docs/runbooks/mensajeria-outbox-dlq.md
+  - name: omnicontact-api
+    rules:
+      - alert: ErroresHttp5xx
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_request_duration_seconds_count[5m])), 1e-9) > 0.05
+        for: 10m
+        labels: { severity: critical, estado: borrador }
+        annotations:
+          summary: "Más del 5 % de respuestas 5xx (umbral de borrador)"
+          runbook: docs/runbooks/caida-base-datos.md
+      - alert: PoolBaseDatosSaturado
+        expr: max by (pool) (omnicontact_db_pool_connections{state="waiting"}) > 0
+        for: 5m
+        labels: { severity: warning, estado: borrador }
+        annotations:
+          summary: "Peticiones esperando conexión en el pool {{ $labels.pool }}"
+          runbook: docs/runbooks/caida-base-datos.md

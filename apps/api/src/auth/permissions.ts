@@ -32,6 +32,10 @@ export const PERMISSIONS = {
   AI_POLICIES_MANAGE: 'ai.policies.manage',
   AI_ANSWERS_APPROVE: 'ai.answers.approve',
   ROUTING_POLICIES_MANAGE: 'routing.policies.manage',
+  /** Aprobar o restituir versiones de política creadas por otra persona (F13-08). */
+  ROUTING_POLICIES_APPROVE: 'routing.policies.approve',
+  /** Administrar colas, miembros, capacidad y skills (F13-08). */
+  ROUTING_QUEUES_MANAGE: 'routing.queues.manage',
   ROUTING_OVERRIDE: 'routing.decisions.override',
   QA_MANAGE: 'qa.evaluations.manage',
   QA_DISPUTE: 'qa.disputes.raise',
@@ -58,6 +62,7 @@ const P = PERMISSIONS;
  *   eso corresponde al Oficial de Seguridad.
  * - Quien edita conocimiento no lo publica.
  * - El auditor solo lee evidencia.
+ * - Quien crea una versión de política de enrutamiento no la pone en vigor (además lo impide la base).
  * - El Oficial de Seguridad puede restablecer el MFA de otra persona (incluido un administrador)
  *   sin poder administrar usuarios ni roles.
  */
@@ -65,13 +70,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, PermissionCode[]> = {
   TENANT_ADMIN: [
     P.TENANT_SETTINGS_READ, P.TENANT_SETTINGS_WRITE, P.IAM_USERS_MANAGE, P.IAM_ROLES_MANAGE, P.BREAK_GLASS_APPROVE, P.IAM_MFA_RESET,
     P.CHANNEL_ACCOUNTS_MANAGE, P.CONTACTS_READ, P.CONTACTS_DSR, P.CONVERSATION_MONITOR,
-    P.AI_POLICIES_MANAGE, P.ROUTING_POLICIES_MANAGE, P.METRICS_READ, P.METRICS_EXPORT,
+    P.AI_POLICIES_MANAGE, P.ROUTING_POLICIES_MANAGE, P.ROUTING_POLICIES_APPROVE, P.ROUTING_QUEUES_MANAGE, P.METRICS_READ, P.METRICS_EXPORT,
     P.AUDIT_READ, P.MESSAGING_MANAGE, P.SLA_MANAGE,
   ],
   SUPERVISOR: [
     P.INBOX_HANDLE, P.CONVERSATION_MONITOR, P.CONTACTS_READ, P.CONTACTS_MERGE, P.CASES_MANAGE,
     P.WORK_ITEMS_DECIDE, P.KNOWLEDGE_PUBLISH, P.ROUTING_OVERRIDE, P.AI_ANSWERS_APPROVE,
     P.METRICS_READ, P.WFM_MANAGE, P.TRAINING_MANAGE, P.SLA_MANAGE, P.KPI_GOVERN,
+    P.ROUTING_QUEUES_MANAGE, P.ROUTING_POLICIES_APPROVE,
   ],
   COORDINATOR: [P.CONTACTS_READ, P.CASES_MANAGE, P.WORK_ITEMS_DECIDE, P.CONVERSATION_MONITOR, P.METRICS_READ],
   AGENT: [P.INBOX_HANDLE, P.CONTACTS_READ, P.CASES_MANAGE, P.AI_ANSWERS_APPROVE, P.QA_DISPUTE],

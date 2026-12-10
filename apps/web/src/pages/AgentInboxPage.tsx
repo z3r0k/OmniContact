@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRightLeft,
-  Bot,
   FileText,
   MessageSquare,
   Route,
@@ -11,13 +10,13 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
-  User,
 } from 'lucide-react';
 import { apiFetch, can } from '../api/client';
 import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { AcwPanel, AcwRecord, Contact360Panel, CopilotResult, CopilotSuggestion, Handoff, HandoffPanel } from './agent/DesktopPanels';
+import { MessageThread, ThreadMessage, ThreadPage } from './agent/MessageThread';
 import {
   CHANNEL_OPTIONS,
   CONVERSATION_STATUS_OPTIONS,
@@ -105,7 +104,8 @@ interface ConversationDetail {
     talk_duration_sec: number;
     acw_duration_sec: number;
   };
-  messages: Array<{ id: string; direction: string; sender_type: string; content_type: string; body_text: string; sent_at: string }>;
+  messages: ThreadMessage[];
+  messagesPage?: ThreadPage;
   aiInteractions: AiInteraction[];
   workItems: Array<{ id: string; title: string; priority: string; is_blocking_closure: boolean; status: string }>;
   acw: (AcwRecord & { final_disposition: string | null }) | null;
@@ -119,14 +119,6 @@ interface RoutingResult {
   decision: { reason_codes: string[]; fallback_used: boolean };
   candidates: Array<{ userId: string; fullName: string; eligible: boolean; exclusionReasons: string[]; score: number | null }>;
 }
-
-const SENDER_LABEL: Record<string, string> = {
-  CONTACT: 'Cliente',
-  HUMAN_AGENT: 'Asesor',
-  AI_AGENT: 'Asistente virtual',
-  SYSTEM: 'Sistema',
-  SUPERVISOR: 'Supervisor',
-};
 
 const DRAFT_KEY = (id: string) => `omnicontact_draft_${id}`;
 
@@ -619,34 +611,12 @@ export function AgentInboxPage() {
                   </div>
                 )}
 
-                <div className="flex-1 space-y-3 overflow-y-auto p-4" style={{ maxHeight: '420px' }} aria-live="polite">
-                  {d.messages.length === 0 ? (
-                    <p className="text-center text-xs text-slate-400">Todavía no hay mensajes en esta conversación.</p>
-                  ) : (
-                    d.messages.map((m) => (
-                      <div key={m.id} className={`flex flex-col ${m.direction === 'INBOUND' ? 'items-start' : 'items-end'}`}>
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm ${
-                            m.direction === 'INBOUND'
-                              ? 'bg-slate-100 text-slate-900'
-                              : m.direction === 'INTERNAL'
-                                ? 'border border-dashed border-amber-300 bg-amber-50 text-amber-950'
-                                : m.sender_type === 'AI_AGENT'
-                                  ? 'border border-indigo-200 bg-indigo-50 text-indigo-950'
-                                  : 'bg-indigo-600 text-white'
-                          }`}
-                        >
-                          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase opacity-75">
-                            {m.sender_type === 'AI_AGENT' ? <Bot className="h-3 w-3" aria-hidden="true" /> : <User className="h-3 w-3" aria-hidden="true" />}
-                            <span>{m.direction === 'INTERNAL' ? 'Nota interna' : SENDER_LABEL[m.sender_type] ?? humanize(m.sender_type)}</span>
-                            <span className="font-normal normal-case">· {new Date(m.sent_at).toLocaleString()}</span>
-                          </div>
-                          <p className="whitespace-pre-wrap">{m.body_text}</p>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
+                <MessageThread
+                  key={d.conversation.id}
+                  conversationId={d.conversation.id}
+                  latest={d.messages}
+                  latestPage={d.messagesPage}
+                />
 
                 <form
                   onSubmit={(e) => {

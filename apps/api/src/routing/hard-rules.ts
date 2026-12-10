@@ -118,6 +118,8 @@ export interface CandidateFacts {
   usedCapacity: number;
   maxCapacity: number;
   channelCapacity: number | null;
+  /** Conversaciones abiertas del mismo tipo de canal (voz, chat o correo) que ya atiende. */
+  channelLoad: number;
   certifiedSkillIds: string[];
   certifiedSkillCodes: string[];
   avgProficiency: number | null;
@@ -163,7 +165,10 @@ export function evaluateCandidate(conv: ConversationFacts, queue: QueueFacts, ca
 
   if (cand.maxCapacity <= 0) add('CAPACITY', 'FAIL', 'SIN_CAPACIDAD_CONFIGURADA');
   else if (cand.usedCapacity >= cand.maxCapacity) add('CAPACITY', 'FAIL', 'CAPACIDAD_COMPLETA');
-  else add('CAPACITY', 'PASS', `${cand.usedCapacity}/${cand.maxCapacity}`);
+  // F13-08: el máximo por canal que se configura en la cola se respeta, no solo se guarda
+  else if (cand.channelCapacity !== null && cand.channelCapacity > 0 && cand.channelLoad >= cand.channelCapacity) {
+    add('CAPACITY', 'FAIL', `CAPACIDAD_DE_CANAL_COMPLETA(${cand.channelLoad}/${cand.channelCapacity})`);
+  } else add('CAPACITY', 'PASS', `${cand.usedCapacity}/${cand.maxCapacity}`);
 
   if (!cfg.requirePublishedShift) add('SCHEDULE', 'NOT_APPLICABLE', 'POLITICA_NO_EXIGE_TURNO');
   else add('SCHEDULE', cand.inPublishedShift ? 'PASS' : 'FAIL', cand.inPublishedShift ? 'Turno publicado en vigor' : 'FUERA_DE_TURNO_PUBLICADO');

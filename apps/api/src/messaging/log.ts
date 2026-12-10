@@ -2,6 +2,8 @@
  * Log estructurado (JSON por línea) para la mensajería. Solo identificadores, códigos y
  * conteos: nunca payloads, textos de clientes ni credenciales.
  */
+import { logTraceFields } from '../observability/trace-context';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface MessagingLogger {
@@ -13,7 +15,7 @@ export function componentLogger(component: string): MessagingLogger {
   return {
     log(level, event, fields = {}) {
       if (level === 'debug' && process.env.MESSAGING_DEBUG !== 'true') return;
-      const line = JSON.stringify({ ts: new Date().toISOString(), level, component, event, ...fields });
+      const line = JSON.stringify({ ts: new Date().toISOString(), level, component, event, ...logTraceFields(), ...fields });
       if (level === 'error' || level === 'warn') console.error(line);
       else console.log(line);
     },

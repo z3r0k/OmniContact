@@ -4,11 +4,13 @@ import { AlertTriangle, CheckCircle2, Plus } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { ErrorBanner, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
+import { CaseResponses } from './coordination/CaseResponses';
 
 export function CoordinationPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'cases' | 'work-items'>('cases');
   const [showNew, setShowNew] = useState(false);
+  const [responding, setResponding] = useState<{ id: string; number: string; subject: string; contact: string } | null>(null);
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
   const [pqrsType, setPqrsType] = useState<'PETITION' | 'COMPLAINT' | 'CLAIM' | 'SUGGESTION'>('CLAIM');
@@ -41,6 +43,7 @@ export function CoordinationPage() {
           sla_consumed_pct: string | null;
           sla_paused: boolean | null;
           escalation_level: number;
+          response_state: string | null;
         }>;
         total: number;
       }>('/api/v1/cases?limit=40'),
@@ -199,6 +202,8 @@ export function CoordinationPage() {
         </form>
       )}
 
+      {responding && <CaseResponses key={responding.id} pqrsCase={responding} onClose={() => setResponding(null)} />}
+
       <div className="mb-4 flex gap-2">
         <button
           type="button"
@@ -235,6 +240,7 @@ export function CoordinationPage() {
                   <th className="px-4 py-3">Plazo</th>
                   <th className="px-4 py-3">SLA hábil</th>
                   <th className="px-4 py-3">Tareas abiertas</th>
+                  <th className="px-4 py-3">Respuesta al cliente</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -252,6 +258,19 @@ export function CoordinationPage() {
                       <SlaDetail cs={cs} />
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">{cs.open_work_items}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col items-start gap-1.5">
+                        {cs.response_state ? <StatusBadge status={cs.response_state} /> : <span className="text-xs text-slate-500">Sin respuesta</span>}
+                        <button
+                          type="button"
+                          aria-label={`Respuesta al cliente del caso ${cs.case_number}`}
+                          onClick={() => setResponding({ id: cs.case_id, number: cs.case_number, subject: cs.subject, contact: cs.contact_name })}
+                          className="text-xs font-semibold text-indigo-700 hover:underline"
+                        >
+                          {cs.response_state === 'PENDING_REVIEW' ? 'Ver y revisar' : cs.response_state ? 'Ver' : 'Responder'}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -617,10 +617,12 @@ export class ChannelsService {
   /** Reintento manual: DLQ/FAILED/BLOCKED → QUEUED (vuelve a evaluarse la política). UNCONFIRMED exige aceptar el riesgo de duplicado. */
   async retryDelivery(user: AuthUser, id: string, body: z.infer<typeof retrySchema>) {
     return this.tx(user, async (c) => {
-      const d = await c.query<{ status: string; adapter_kind: string; attempts: number }>(
-        `SELECT status, adapter_kind, attempts FROM channel.outbound_deliveries WHERE id = $1 FOR UPDATE`, [id]);
+      const d = await c.query<{ status: string; adapter_kind: string; attempts: number; case_communication_id: string | null }>(
+        `SELECT status, adapter_kind, attempts, case_communication_id FROM channel.outbound_deliveries WHERE id = $1 FOR UPDATE`, [id]);
       const row = d.rows[0];
       if (!row) throw new NotFoundException('Entrega no encontrada');
+      // Reintentar desde dos sitios podría duplicar la respuesta al cliente
+      if (row.case_communication_id) throw new ConflictException('Es la respuesta de un caso PQRS: reinténtela desde el caso');
       if (!['META_WHATSAPP_CLOUD', 'SMTP_IMAP'].includes(row.adapter_kind)) throw new BadRequestException('Este canal no tiene reintento de envío');
       if (row.status === 'UNCONFIRMED' && !body.acceptDuplicateRisk) {
         throw new BadRequestException('El resultado del envío es desconocido: reintentar puede duplicar el mensaje. Confirme acceptDuplicateRisk=true');

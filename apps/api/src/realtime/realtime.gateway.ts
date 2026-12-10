@@ -3,8 +3,10 @@ import { OnGatewayConnection, WebSocketGateway, WebSocketServer } from '@nestjs/
 import { Namespace, Socket } from 'socket.io';
 import { verifyAccessToken } from '../auth/auth.guard';
 import { PERMISSIONS } from '../auth/permissions';
+import { socketCors } from '../common/http-edge';
 import { DatabaseService } from '../database/database.service';
 import { WebchatGateway } from './webchat.gateway';
+import { registerRealtimeGauge } from '../observability/metrics';
 
 const tenantRoom = (tenantId: string) => `tenant:${tenantId}`;
 const userRoom = (tenantId: string, userId: string) => `user:${tenantId}:${userId}`;
@@ -35,7 +37,7 @@ const SECURITY_ALERT_PERMISSIONS: string[] = [
  * - No acepta suscripciones del cliente: las salas las asigna el servidor.
  */
 @WebSocketGateway({
-  cors: { origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','), credentials: true },
+  cors: socketCors,
   namespace: '/realtime',
 })
 @Injectable()
@@ -52,6 +54,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     const everyMs = Number(process.env.WS_SESSION_RECHECK_MS ?? 15_000);
     this.recheckTimer = setInterval(() => void this.recheckSessions(), everyMs);
     this.recheckTimer.unref();
+    registerRealtimeGauge(() => this.server?.sockets?.size ?? 0);
   }
 
   onModuleDestroy(): void {

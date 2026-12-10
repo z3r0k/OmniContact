@@ -1,0 +1,81 @@
+# CD CONTROLADO (Fase 12). Solo manual, con aprobación por ambiente (GitHub Environments con
+# revisores obligatorios: se configuran en Settings → Environments; ver docs/runbooks/ci-cd.md).
+# No existe destino de despliegue aprobado (plataforma/proveedor por decidir): el job de despliegue
+# se OMITE mientras la variable de entorno DEPLOY_TARGET no esté definida en el ambiente.
+# Producción nunca se despliega sin autorización expresa.
+name: CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente destino
+        type: choice
+        options: [staging, production]
+        required: true
+      ref:
+        description: Commit o tag a desplegar (debe haber pasado CI)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verificación previa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      api_digest: ${{ steps.digest.outputs.api }}
+      web_digest: ${{ steps.digest.outputs.web }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Migraciones (expand/contract)
+        run: deploy/ci/check-migrations.sh
+      - name: Imágenes reproducibles del commit
+        id: digest
+        run: |
+          docker build -f deploy/docker/api.Dockerfile -t omnicontact/api:${{ github.sha }} .
+          docker build -f deploy/docker/web.Dockerfile -t omnicontact/web:${{ github.sha }} .
+          echo "api=$(docker image inspect --format '{{.Id}}' omnicontact/api:${{ github.sha }})" >> "$GITHUB_OUTPUT"
+          echo "web=$(docker image inspect --format '{{.Id}}' omnicontact/web:${{ github.sha }})" >> "$GITHUB_OUTPUT"
+      - name: Plan de despliegue
+        run: |
+          {
+            echo "### Plan de despliegue — ${{ inputs.environment }}"
+            echo "- ref: \`${{ inputs.ref }}\`"
+            echo "- imagen API: \`${{ steps.digest.outputs.api }}\`"
+            echo "- imagen web: \`${{ steps.digest.outputs.web }}\`"
+            echo "- Migraciones: aplicar solo EXPAND antes del despliegue; CONTRACT en una liberación posterior."
+            echo "- Rollback: redesplegar el digest anterior; el esquema no se revierte salvo plan aprobado (docs/runbooks/ci-cd.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Despliegue (requiere aprobación del ambiente)
+    needs: verify
+    if: ${{ vars.DEPLOY_TARGET != '' }}
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    steps:
+      - name: Sin implementación de destino
+        run: |
+          echo "DEPLOY_TARGET está definido, pero el adaptador de despliegue aún no existe (plataforma por decidir)."
+          echo "Falla cerrado para no simular un despliegue."
+          exit 1
+
+  smoke:
+    name: Smoke test posterior
+    needs: deploy
+    if: ${{ vars.SMOKE_URL != '' }}
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    steps:
+      - run: curl -fsS "${{ vars.SMOKE_URL }}/api/v1/health" | grep -q '"status":"ok"'

@@ -3,6 +3,8 @@ import { backoffWithJitter, MessagingConfig } from './config';
 import type { EventEnvelope } from './contracts';
 import { MessagingLogger, safeErrorMessage } from './log';
 import { WorkerDb } from './worker-db';
+import { inSpanFrom } from '../observability/trace-context';
+import { m as otelMetrics } from '../observability/metrics';
 
 interface OutboxRow {
   tenant_id: string;
@@ -133,7 +135,8 @@ export class OutboxPublisher {
     for (const row of batch) {
       try {
         const envelope = toEnvelope(row);
-        await publishConfirmed(
+        // Fase 12: la publicación continúa la traza de la operación que escribió el evento (traceparent de la fila).
+        await inSpanFrom(row.traceparent, 'outbox.publish', { 'messaging.destination.name': row.exchange_name, 'omnicontact.event_type': row.event_type, ...(row.correlation_id ? { 'omnicontact.correlation_id': row.correlation_id.slice(0, 100) } : {}) }, () => publishConfirmed(
           this.broker.confirmChannel(),
           row.exchange_name,
           row.routing_key,
@@ -153,11 +156,13 @@ export class OutboxPublisher {
             },
           },
           this.config.publisherConfirmTimeoutMs,
-        );
+        ));
         await this.markPublished(row);
+        otelMetrics().outboxPublished.add(1, { event_type: row.event_type });
         ok += 1;
         this.stats.published += 1;
       } catch (err) {
+        otelMetrics().outboxPublishFailed.add(1, { event_type: row.event_type });
         await this.markFailed(row, err);
         // Con el broker caído no tiene sentido seguir con el lote: el resto vuelve a quedar disponible.
         if (!this.broker.isConnected) {

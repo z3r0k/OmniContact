@@ -9,6 +9,7 @@ import {
   Module,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -26,6 +27,9 @@ import { DatabaseService } from '../../database/database.service';
 import { caseScopeSql, contactScopeSql, isRestrictedToAssigned, workItemScopeSql } from '../../auth/record-scope';
 import { agentScopeSql } from '../conversations/conversations.module';
 import { enqueueDomainEvent } from '../../messaging/domain-events';
+import {
+  approveResponseSchema, CaseResponsesService, proposeResponseSchema, retryResponseSchema, returnResponseSchema,
+} from './case-responses.service';
 
 const createCaseSchema = z.object({
   contactId: z.string().uuid(),
@@ -345,7 +349,11 @@ export class CasesService {
         );
         params.push(limit, offset);
         const rowsRes = await client.query(
-          `SELECT b.*, pc.subject, c.full_name AS contact_name, u.full_name AS assigned_agent_name
+          `SELECT b.*, pc.subject, c.full_name AS contact_name, u.full_name AS assigned_agent_name,
+                  (SELECT CASE WHEN r.status = 'APPROVED' THEN
+                            (SELECT cc.delivery_status FROM cases.case_communications cc WHERE cc.case_response_id = r.id ORDER BY cc.created_at DESC LIMIT 1)
+                          ELSE r.status END
+                     FROM cases.case_responses r WHERE r.case_id = b.case_id ORDER BY r.created_at DESC LIMIT 1) AS response_state
            FROM analytics.v_pqrs_coordination_backlog b
            JOIN cases.pqrs_cases pc ON pc.tenant_id = b.tenant_id AND pc.id = b.case_id
            JOIN crm.contacts c ON c.tenant_id = pc.tenant_id AND c.id = pc.contact_id
@@ -545,7 +553,10 @@ export class CasesService {
     });
   }
 
-  /** Registra una comunicación con evidencia. NO la envía: no hay proveedor externo aprobado. */
+  /**
+   * Registra con evidencia una comunicación hecha fuera de OmniContact (p. ej. una carta). NO la envía: para
+   * enviar, use las respuestas del caso. La primera respuesta cuenta cuando se registre su evento de envío.
+   */
   async recordCommunication(user: AuthUser, id: string, body: z.infer<typeof communicationSchema>) {
     try {
       return await this.db.withTenantTx(this.ctx(user), async (client) => {
@@ -681,7 +692,16 @@ export class CasesService {
 @UseGuards(JwtAuthGuard)
 @Controller('api/v1')
 export class CasesController {
-  constructor(@Inject(CasesService) private readonly service: CasesService) {}
+  constructor(
+    @Inject(CasesService) private readonly service: CasesService,
+    @Inject(CaseResponsesService) private readonly responses: CaseResponsesService,
+  ) {}
+
+  private parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
+    const r = schema.safeParse(body ?? {});
+    if (!r.success) throw new BadRequestException(r.error.issues.map((i) => i.message).join(', '));
+    return r.data;
+  }
 
   @Get('cases')
   @RequirePermissions(PERMISSIONS.CASES_MANAGE, PERMISSIONS.WORK_ITEMS_DECIDE)
@@ -744,6 +764,57 @@ export class CasesController {
     return this.service.changeCaseStatus(user, id, parsed.data);
   }
 
+  // --- F13-07: respuesta al cliente (proponer → revisar otra persona → enviar) ---
+
+  @Get('cases/:id/responses')
+  @RequirePermissions(PERMISSIONS.CASES_MANAGE, PERMISSIONS.WORK_ITEMS_DECIDE)
+  @ApiOperation({ summary: 'Respuestas del caso con su revisión y el estado real de cada envío' })
+  listResponses(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.responses.list(user, id);
+  }
+
+  @Post('cases/:id/responses/preview')
+  @RequirePermissions(PERMISSIONS.CASES_MANAGE)
+  @ApiOperation({ summary: 'Vista previa: texto exacto que recibiría el cliente y canal que se usaría (no guarda ni envía)' })
+  previewResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.responses.preview(user, id, this.parse(proposeResponseSchema, body));
+  }
+
+  @Post('cases/:id/responses')
+  @RequirePermissions(PERMISSIONS.CASES_MANAGE)
+  @ApiOperation({ summary: 'Propone una respuesta al cliente; queda pendiente de que otra persona la revise' })
+  proposeResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.responses.propose(user, id, this.parse(proposeResponseSchema, body));
+  }
+
+  @Post('cases/:id/responses/:responseId/approve')
+  @RequirePermissions(PERMISSIONS.WORK_ITEMS_DECIDE)
+  @ApiOperation({ summary: 'Aprueba y envía la respuesta (persona distinta de quien la redactó)' })
+  approveResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('responseId', ParseUUIDPipe) rid: string, @Body() body: unknown) {
+    return this.responses.approve(user, id, rid, this.parse(approveResponseSchema, body));
+  }
+
+  @Post('cases/:id/responses/:responseId/return')
+  @RequirePermissions(PERMISSIONS.WORK_ITEMS_DECIDE)
+  @ApiOperation({ summary: 'Devuelve la respuesta a quien la redactó, con motivo; no se envía' })
+  returnResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('responseId', ParseUUIDPipe) rid: string, @Body() body: unknown) {
+    return this.responses.giveBack(user, id, rid, this.parse(returnResponseSchema, body));
+  }
+
+  @Post('cases/:id/responses/:responseId/withdraw')
+  @RequirePermissions(PERMISSIONS.CASES_MANAGE)
+  @ApiOperation({ summary: 'Quien la redactó retira la respuesta antes de que se revise' })
+  withdrawResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('responseId', ParseUUIDPipe) rid: string) {
+    return this.responses.withdraw(user, id, rid);
+  }
+
+  @Post('cases/:id/responses/:responseId/retry')
+  @RequirePermissions(PERMISSIONS.CASES_MANAGE, PERMISSIONS.WORK_ITEMS_DECIDE)
+  @ApiOperation({ summary: 'Reintenta el envío de una respuesta aprobada que falló, quedó bloqueada o sin confirmar' })
+  retryResponse(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('responseId', ParseUUIDPipe) rid: string, @Body() body: unknown) {
+    return this.responses.retry(user, id, rid, this.parse(retryResponseSchema, body));
+  }
+
   @Get('cases/:id/communications')
   @RequirePermissions(PERMISSIONS.CASES_MANAGE, PERMISSIONS.WORK_ITEMS_DECIDE)
   @ApiOperation({ summary: 'Comunicaciones del caso con evidencia (hash, entrega, ID del proveedor)' })
@@ -753,7 +824,7 @@ export class CasesController {
 
   @Post('cases/:id/communications')
   @RequirePermissions(PERMISSIONS.CASES_MANAGE)
-  @ApiOperation({ summary: 'Registra una comunicación del caso con evidencia (no la envía: sin proveedor externo aprobado)' })
+  @ApiOperation({ summary: 'Registra con evidencia una comunicación hecha por fuera (no la envía; para enviar use /responses)' })
   recordCommunication(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
     const parsed = communicationSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
@@ -833,7 +904,7 @@ export class CasesController {
 
 @Module({
   controllers: [CasesController],
-  providers: [CasesService],
+  providers: [CasesService, CaseResponsesService],
   exports: [CasesService],
 })
 export class CasesModule {}

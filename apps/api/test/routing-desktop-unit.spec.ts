@@ -17,7 +17,7 @@ const conv: ConversationFacts = { channelType: 'WEB_CHAT', language: 'es', class
 const queue: QueueFacts = { servesChannel: true, requiredSkillIds: ['sk-1'] };
 const ok: CandidateFacts = {
   membershipActive: true, queueMemberActive: true, hasInboxPermission: true, presenceState: 'AVAILABLE', isRoutable: true,
-  usedCapacity: 1, maxCapacity: 4, channelCapacity: 3, certifiedSkillIds: ['sk-1'], certifiedSkillCodes: ['LANG_ES'],
+  usedCapacity: 1, maxCapacity: 4, channelCapacity: 3, channelLoad: 1, certifiedSkillIds: ['sk-1'], certifiedSkillCodes: ['LANG_ES'],
   avgProficiency: 4, clearance: null, jurisdictions: null, inPublishedShift: false,
 };
 const rule = (rr: ReturnType<typeof evaluateCandidate>, code: string) => rr.ruleResults.find((r) => r.rule === code)!;

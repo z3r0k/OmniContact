@@ -1,0 +1,16 @@
+# Nada de secretos, datos locales ni artefactos en el contexto de construcción
+.env
+.env.*
+!.env.example
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/*.log
+.git
+.agents
+.claude
+docs
+database/dev
+**/*.pem
+**/*.key
+**/coverage

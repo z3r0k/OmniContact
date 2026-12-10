@@ -15,6 +15,7 @@ coverage/
 *.pfx
 *secret*
 !apps/api/src/ai/secrets.ts
+!apps/api/src/channels/channel-secrets.ts
 credentials*.json
 .omnicontact/
 ai-secrets/
@@ -39,3 +40,14 @@ docs/runbooks/
 .DS_Store
 .vscode/
 .idea/
+
+# Fase 12: secretos y artefactos que nunca deben versionarse
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pass
+sbom/
+docker-compose.override.yml
+docker-compose.*.local.yml

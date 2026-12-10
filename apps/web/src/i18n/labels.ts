@@ -169,6 +169,30 @@ const DICTIONARY: Record<string, string> = {
   OUTBOUND: 'Saliente',
   INTERNAL: 'Nota interna',
 
+  // Respuesta al cliente de un caso y su envío
+  PENDING_REVIEW: 'Espera revisión',
+  RETURNED: 'Devuelta para corregir',
+  WITHDRAWN: 'Retirada por su autor',
+  SENT: 'Enviada',
+  DELIVERED: 'Entregada',
+  READ: 'Leída',
+  BLOCKED: 'Bloqueada: no se envió',
+  UNCONFIRMED: 'Envío sin confirmar',
+  INFO_REQUEST: 'Solicitud de información',
+
+  // Colas, habilidades y políticas
+  RETIRED: 'Retirada',
+  LANGUAGE: 'Idioma',
+  CHANNEL: 'Canal',
+  PRODUCT: 'Producto',
+  TECHNICAL: 'Técnica',
+  COMPLIANCE: 'Cumplimiento',
+  FUNCTIONAL: 'Funcional',
+  PUBLIC: 'Públicos',
+  CONFIDENTIAL: 'Confidenciales',
+  RESTRICTED: 'Restringidos',
+  PII_SENSITIVE: 'Personales sensibles',
+
   // Varios
   PASS: 'Correcto',
   HEALTHY: 'Operativo',
@@ -202,6 +226,7 @@ export function explainRoutingReason(reason: string): string {
   if (reason.startsWith('COLA_NO_ATIENDE_')) return `La cola no atiende ${humanize(reason.replace('COLA_NO_ATIENDE_', ''))}`;
   if (reason.startsWith('ELIGIBLE_')) return `Aptos: ${reason.replace('ELIGIBLE_', '').replace('_OF_', ' de ')}`;
   if (reason.startsWith('POLICY_WARNING_')) return `Aviso de la política: ${reason.replace('POLICY_WARNING_', '')}`;
+  if (reason.startsWith('CAPACIDAD_DE_CANAL_COMPLETA')) return 'Ya atiende el máximo de conversaciones de este canal';
   const map: Record<string, string> = {
     SIN_PERMISO_ATENCION: 'No tiene permiso para atender conversaciones',
     NO_ES_MIEMBRO_DE_LA_COLA: 'No pertenece a la cola',
@@ -222,4 +247,35 @@ export function explainRoutingReason(reason: string): string {
     DETERMINISTIC_QUEUE_FALLBACK: 'Se dejó en cola para el siguiente asesor disponible',
   };
   return map[reason] ?? humanize(reason);
+}
+
+/** Por qué no se pudo enviar (o no se sabe si llegó) una respuesta al cliente. */
+export function explainDeliveryReason(code: string | null | undefined): string {
+  if (!code) return '';
+  if (code.startsWith('RETRIES_EXHAUSTED')) return 'Se agotaron los reintentos automáticos: el proveedor no respondió';
+  if (code.startsWith('SMTP_5') || code === 'SMTP_RECIPIENT_REJECTED') return 'El servidor de correo rechazó el mensaje';
+  if (code.startsWith('SECRET') || code === 'AUTH_INVALID') return 'La cuenta del canal no tiene una credencial válida: avise al administrador';
+  const map: Record<string, string> = {
+    CONTACT_OPTED_OUT: 'El cliente se dio de baja de este canal. Use otro medio',
+    NO_VERIFIED_EMAIL: 'El cliente no tiene un correo verificado. Verifíquelo en su ficha',
+    RECIPIENT_NOT_VERIFIED: 'El correo del cliente dejó de estar verificado',
+    RECIPIENT_IDENTITY_MISSING: 'El cliente no tiene un identificador para este canal',
+    NO_EMAIL_CHANNEL: 'La organización no tiene una cuenta de correo configurada',
+    CASE_WITHOUT_CONVERSATION: 'El caso no nació de una conversación',
+    CONVERSATION_OF_ANOTHER_CONTACT: 'La conversación de origen es de otro cliente',
+    TEXT_TOO_LONG_FOR_CHANNEL: 'El texto supera el máximo de este canal',
+    WHATSAPP_OUTSIDE_SERVICE_WINDOW_TEMPLATE_REQUIRED: 'Pasaron más de 24 horas desde el último mensaje del cliente por WhatsApp',
+    WEBCHAT_SESSION_NOT_ACTIVE: 'El cliente ya cerró el chat web',
+    WEBCHAT_NOTICE_NOT_ACCEPTED: 'El cliente no aceptó el aviso del chat web',
+    CHANNEL_SEED_DEMO_NOT_CONNECTED: 'El canal es de demostración y no está conectado',
+    CHANNEL_BLOCKED_BY_DECISION: 'El canal está bloqueado por decisión de la organización',
+    CHANNEL_PRODUCTION_NOT_AUTHORIZED: 'El envío a clientes reales aún no está autorizado',
+    CHANNEL_ACCOUNT_INACTIVE: 'La cuenta del canal está inactiva',
+    GENERIC_ADAPTER_INBOUND_ONLY: 'Esta conexión solo recibe mensajes',
+    CHANNEL_ADAPTER_UNSUPPORTED: 'El canal no tiene una conexión de envío',
+    SEND_OUTCOME_UNKNOWN: 'El envío se interrumpió y no se sabe si llegó',
+    TIMEOUT: 'El proveedor no contestó a tiempo y no se sabe si llegó',
+    BOUNCED: 'El correo fue devuelto por el servidor del cliente',
+  };
+  return map[code] ?? humanize(code);
 }

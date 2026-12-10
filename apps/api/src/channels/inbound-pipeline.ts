@@ -192,8 +192,17 @@ export async function recordFailedInbound(client: PoolClient, ctx: InboundCtx, a
   );
 }
 
+/**
+ * Candado hasta el final de la transacción. Con READ COMMITTED, la consulta posterior ya ve lo que
+ * confirmó quien lo tenía, de modo que «buscar y, si no existe, crear» produce un solo registro (F13-02).
+ * Orden fijo para no bloquearse entre sí: evento → identidad → contacto.
+ */
+const lockInbound = (client: PoolClient, ...key: string[]) =>
+  client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
+
 /** Matching determinista por identificador de canal; nunca por nombre (Blueprint §5.5). */
 async function resolveContact(client: PoolClient, tenantId: string, identityType: string, normalized: string, displayName: string | null, channelType: string): Promise<string> {
+  await lockInbound(client, 'inbound-identity', tenantId, identityType, normalized);
   const found = await client.query<{ contact_id: string }>(
     `SELECT ci.contact_id FROM crm.contact_identities ci
      JOIN crm.contacts c ON c.tenant_id = ci.tenant_id AND c.id = ci.contact_id AND c.status = 'ACTIVE'
@@ -220,6 +229,8 @@ async function resolveConversation(
   client: PoolClient, tenantId: string, contactId: string, account: InboundAccount,
   externalConversationId: string | null, locale: string | null, forced: string | null,
 ): Promise<{ conversationId: string; created: boolean }> {
+  // Por contacto y no por identidad: un contacto fusionado puede escribir desde dos identidades a la vez
+  await lockInbound(client, 'inbound-conversation', tenantId, contactId, account.id);
   if (forced) {
     const ok = await client.query(
       `SELECT 1 FROM conversation.conversations WHERE id = $1 AND channel_account_id = $2 AND status NOT IN ('RESOLVED','CLOSED','ABANDONED','FAILED')`,

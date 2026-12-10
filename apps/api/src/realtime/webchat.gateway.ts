@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnGatewayConnection, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
+import { socketCors } from '../common/http-edge';
 import { DatabaseService } from '../database/database.service';
 
 export const webchatTokenHash = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
@@ -15,7 +16,7 @@ const room = (sessionId: string) => `webchat:${sessionId}`;
  * usa el sondeo REST (GET /webchat/v1/messages): la entrega no depende del socket.
  */
 @WebSocketGateway({
-  cors: { origin: (process.env.WEBCHAT_CORS_ORIGIN ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','), credentials: false },
+  cors: socketCors,
   namespace: '/webchat',
 })
 @Injectable()

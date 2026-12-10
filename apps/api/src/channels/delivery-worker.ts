@@ -108,7 +108,7 @@ export class OutboundDeliveryWorker {
 
     // Preparación en una transacción corta: política, cupo, secretos y armado del mensaje
     const prep = await this.db.withTenantTx(tenantId, correlationId, async (client) => {
-      const msg = await client.query<{ body_text: string | null; content_type: string; body_structured: { template?: TemplateRef } | null }>(
+      const msg = await client.query<{ body_text: string | null; content_type: string; body_structured: { template?: TemplateRef; subject?: string } | null }>(
         `SELECT body_text, content_type, body_structured FROM conversation.messages WHERE id = $1 AND created_at = $2::timestamptz`,
         [d.message_id, d.message_created_at],
       );
@@ -150,7 +150,9 @@ export class OutboundDeliveryWorker {
         );
         const t = th.rows[0];
         const refsChain = [t?.external_conversation_id, t?.last_in].filter((x, i, a): x is string => Boolean(x) && a.indexOf(x) === i);
-        const subject = t?.subject ? (/^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`) : 'Respuesta a su solicitud';
+        // F13-07: la respuesta de un caso lleva su propio asunto, con el número de radicado
+        const own = msg.rows[0]?.body_structured?.subject;
+        const subject = own ? own : t?.subject ? (/^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`) : 'Respuesta a su solicitud';
         // Brevo asigna su propio Message-ID (se guarda el devuelto); SMTP usa el nuestro, estable entre reintentos
         const messageId = 'messageIdDomain' in cfg.cfg ? deliveryMessageId(d.id, cfg.cfg.messageIdDomain) : '';
         req.email = { subject, inReplyTo: t?.last_in ?? null, references: refsChain, messageId };

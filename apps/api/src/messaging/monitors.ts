@@ -7,6 +7,7 @@ import { EventHandler } from './event-consumer';
 import { MessagingLogger, safeErrorMessage } from './log';
 import { usersWithAnyPermission } from './notification-dispatcher';
 import { WorkerDb } from './worker-db';
+import { recordBacklogSample } from '../observability/metrics';
 
 /** UUID determinista (para deduplicar avisos operativos por ventana de tiempo). */
 export function deterministicUuid(seed: string): string {
@@ -98,6 +99,11 @@ export class BacklogMonitor {
     const backlog = await this.db.query<{ tenant_id: string; pending: string; oldest_pending_at: Date | null; dead: string }>(
       'SELECT tenant_id, pending, oldest_pending_at, dead FROM integration.outbox_global_backlog()',
     );
+    recordBacklogSample(backlog.rows.map((b) => ({
+      pending: Number(b.pending),
+      dead: Number(b.dead),
+      oldestPendingSeconds: b.oldest_pending_at ? Math.max(0, Math.floor((now.getTime() - new Date(b.oldest_pending_at).getTime()) / 1000)) : 0,
+    })));
     for (const b of backlog.rows) {
       const ageSec = b.oldest_pending_at ? Math.floor((now.getTime() - new Date(b.oldest_pending_at).getTime()) / 1000) : 0;
       if (ageSec > this.config.backlogAlertSeconds) alerts.push({ tenantId: b.tenant_id, kind: 'BACKLOG_STALE', value: ageSec });

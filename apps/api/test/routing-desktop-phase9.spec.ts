@@ -54,8 +54,17 @@ describe('Fase 9 — enrutamiento, escritorio, copiloto y ACW', () => {
     db.withTenantTx({ tenantId, actorId: null, correlationId: `test-f9-${run}` }, async (c) => (await c.query<R>(sql, params)).rows);
 
   async function newUser(label: string, roleCode: string) {
-    const roles = await api(acmeAdmin).get('/api/v1/admin/roles');
-    const role = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === roleCode)!;
+    const findRole = async () =>
+      ((await api(acmeAdmin).get('/api/v1/admin/roles')).body.items as Array<{ id: string; code: string }>).find((r) => r.code === roleCode);
+    let role = await findRole();
+    if (!role) {
+      // Fase 12: en una instalación limpia BI_ANALYST no existe en la base (solo en el código); antes la prueba
+      // dependía de que otra suite lo hubiera creado. Se crea aquí de forma idempotente (409 = ya existe).
+      const created = await api(acmeAdmin).post('/api/v1/admin/roles', { code: roleCode, name: `Rol ${roleCode} (prueba F9)` });
+      expect([201, 409]).toContain(created.status);
+      role = await findRole();
+    }
+    if (!role) throw new Error(`Rol ${roleCode} no disponible`);
     const email = `f9.${label}.${run}@acmefin.co`;
     const created = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Fase9 ${label}`, password: PWD, roleIds: [role.id] });
     expect(created.status).toBe(201);

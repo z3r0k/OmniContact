@@ -14,6 +14,7 @@ import { CoordinationPage } from './pages/CoordinationPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { LoginPage } from './pages/LoginPage';
 import { QaPage } from './pages/QaPage';
+import { RoutingAdminPage } from './pages/RoutingAdminPage';
 import { SupervisorPage } from './pages/SupervisorPage';
 import { TrainingPage } from './pages/TrainingPage';
 import { WfmPage } from './pages/WfmPage';
@@ -59,6 +60,7 @@ export function AppRoutes() {
         <Route path="admin/users" element={<AdminUsersPage />} />
         <Route path="admin/roles" element={<AdminRolesPage />} />
         <Route path="admin/channels" element={<AdminChannelsPage />} />
+        <Route path="admin/routing" element={<RoutingAdminPage />} />
         <Route path="admin/audit" element={<AdminAuditPage />} />
         <Route index element={<Navigate to="agent/inbox" replace />} />
       </Route>

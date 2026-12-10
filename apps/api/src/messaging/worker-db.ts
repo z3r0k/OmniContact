@@ -1,4 +1,7 @@
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { registerPoolGauges } from '../observability/metrics';
+import { guardPool } from '../database/pool-guard';
+import { currentTraceparent } from '../observability/trace-context';
 
 /**
  * Acceso a la base del worker con el rol `omnicontact_worker_user` (NOBYPASSRLS).
@@ -22,6 +25,8 @@ export class WorkerDb {
         idleTimeoutMillis: 30_000,
         application_name: 'omnicontact-worker',
       });
+    guardPool('worker', this.pool);
+    if (!pool) registerPoolGauges('worker', this.pool);
   }
 
   query<T extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]): Promise<QueryResult<T>> {
@@ -43,7 +48,10 @@ export class WorkerDb {
     try {
       await client.query('BEGIN');
       if (timeoutMs) await client.query(`SELECT set_config('statement_timeout', $1, true)`, [String(timeoutMs)]);
-      await client.query('SELECT platform.set_tenant_context($1::uuid, NULL, $2::text)', [tenantId, correlationId]);
+      await client.query(
+        "SELECT platform.set_tenant_context($1::uuid, NULL, $2::text), set_config('app.traceparent', $3::text, true)",
+        [tenantId, correlationId, currentTraceparent()],
+      );
       const work = fn(client);
       const result = timeoutMs ? await withTimeout(work, timeoutMs) : await work;
       await client.query('COMMIT');
