@@ -4,6 +4,7 @@ import { apiFetch } from '../../api/client';
 import { ErrorBanner, LoadingState, SuccessBanner } from '../../components/UiPrimitives';
 import { CHANNEL_OPTIONS, humanize } from '../../i18n/labels';
 import { input, label, Person, primary, ReasonForm, ROOT, secondary, Skill, useSave } from './shared';
+import { ScrollArea } from '../../components/ScrollArea';
 
 interface Queue {
   id: string; code: string; name: string; description: string | null; channel_types: string[]; required_skill_ids: string[]; sla_target_sec: number; max_wait_sec: number;
@@ -54,7 +55,7 @@ export function QueuesTab() {
       ) : (
         <button type="button" className={`${primary} mb-4`} onClick={() => setEditing({ id: null, form: blank })}>Nueva cola</button>
       )}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <ScrollArea label="Colas" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
             <tr>{['Cola', 'Atiende', 'Exige', 'Equipo', 'En espera', 'En atención', 'Acciones'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
@@ -86,7 +87,7 @@ export function QueuesTab() {
           </tbody>
         </table>
         {items.length === 0 && <p className="p-6 text-sm text-slate-600">Aún no hay colas. Cree la primera para empezar a repartir conversaciones.</p>}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -111,12 +112,12 @@ function QueueForm({ form, isNew, skills, overflow, busy, onChange, onCancel, on
       </fieldset>
       <fieldset className="sm:col-span-2">
         <legend className={label}>Habilidades certificadas que exige (todas)</legend>
-        <div className="mt-1 flex max-h-32 flex-wrap gap-3 overflow-y-auto text-sm">
+        <ScrollArea label="Habilidades que exige la cola" className="mt-1 flex max-h-32 flex-wrap gap-3 overflow-y-auto text-sm">
           {skills.length === 0 && <span className="text-slate-500">No hay habilidades activas.</span>}
           {skills.map((s) => (
             <label key={s.id} className="flex items-center gap-1.5"><input type="checkbox" checked={form.requiredSkillIds.includes(s.id)} onChange={() => set({ requiredSkillIds: toggle(form.requiredSkillIds, s.id) })} />{s.name}</label>
           ))}
-        </div>
+        </ScrollArea>
       </fieldset>
       <label className={label}>Objetivo de atención (segundos)<input className={input} type="number" required min={1} max={86400} value={form.slaTargetSec} onChange={(e) => set({ slaTargetSec: Number(e.target.value) })} /></label>
       <label className={label}>Espera máxima antes de pasar al respaldo (segundos)<input className={input} type="number" required min={1} max={604800} value={form.maxWaitSec} onChange={(e) => set({ maxWaitSec: Number(e.target.value) })} /></label>

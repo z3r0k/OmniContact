@@ -142,7 +142,8 @@ export async function loadEvidence(client: PoolClient, conversationId: string): 
     [cv.contact_id, cv.started_at, cv.ended_at],
   )).rows[0];
 
-  const aiIds = [...new Set(turns.filter((t) => t.speaker === 'AI_AGENT' && t.aiInteractionId).map((t) => t.aiInteractionId!))];
+  // F13-14: cuenta también lo que envió una persona a partir de una sugerencia (mensaje enlazado)
+  const aiIds = [...new Set(turns.filter((t) => t.speaker !== 'CONTACT' && t.aiInteractionId).map((t) => t.aiInteractionId!))];
   const citations = aiIds.length
     ? (await client.query<{ ai_interaction_id: string; n: number }>(
         `SELECT i.id AS ai_interaction_id,

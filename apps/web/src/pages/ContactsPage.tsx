@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck, Users } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
-import { humanize } from '../i18n/labels';
+import { humanize, legible } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 interface Contact360 {
   contact_id: string;
@@ -68,7 +69,7 @@ export function ContactsPage() {
         <LoadingState />
       ) : (
         <div className="grid gap-4 lg:grid-cols-12">
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-8">
+          <ScrollArea label="Clientes" className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-8">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                 <tr>
@@ -102,8 +103,8 @@ export function ContactsPage() {
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
                         {(c.active_segments ?? []).map((s) => (
-                          <span key={s} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
-                            {s}
+                          <span key={s} title={s} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                            {legible(s)}
                           </span>
                         ))}
                       </div>
@@ -112,11 +113,11 @@ export function ContactsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-4">
             {!selectedId ? (
-              <div className="flex h-64 flex-col items-center justify-center text-center text-sm text-slate-400">
+              <div className="flex h-64 flex-col items-center justify-center text-center text-sm text-slate-500">
                 <Users className="mb-2 h-8 w-8 text-slate-300" />
                 Selecciona un contacto para ver su ficha Contact 360 completa.
               </div>

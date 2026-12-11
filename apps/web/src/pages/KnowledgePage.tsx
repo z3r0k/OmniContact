@@ -3,8 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, CheckCircle2, Download, FileUp, Plus, Search, ShieldAlert, X } from 'lucide-react';
 import { apiFetch, apiUrl, can } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { Code, ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 type DocRow = {
   id: string;
@@ -418,19 +419,19 @@ export function KnowledgePage() {
                         {r.version.source_kind === 'MANUAL_MARKDOWN' ? 'Redactado en Knowledge Studio (original Markdown cifrado).' : 'Dato heredado o de demostración: sin archivo original almacenado.'}
                       </p>
                     )}
-                    <div className="max-h-80 space-y-2 overflow-y-auto">
+                    <ScrollArea label="Texto original extraído" className="max-h-80 space-y-2 overflow-y-auto">
                       {r.originalUnits.map((u) => (
                         <div key={u.id} className="rounded border border-slate-100 p-2">
-                          <p className="font-semibold text-slate-700">{u.label} <span className="font-normal text-slate-400">({u.charCount} caracteres)</span></p>
+                          <p className="font-semibold text-slate-700">{u.label} <span className="font-normal text-slate-500">({u.charCount} caracteres)</span></p>
                           <pre className="mt-1 whitespace-pre-wrap text-[11px] text-slate-700">{u.text || '— sin texto —'}</pre>
                         </div>
                       ))}
-                    </div>
+                    </ScrollArea>
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200">
                   <h3 className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold">Markdown normalizado</h3>
-                  <pre className="max-h-[28rem] overflow-y-auto whitespace-pre-wrap p-3 text-[11px] text-slate-800">{r.markdown || '— sin contenido extraído —'}</pre>
+                  <ScrollArea label="Markdown normalizado" className="max-h-[28rem] overflow-y-auto"><pre className="whitespace-pre-wrap p-3 text-[11px] text-slate-800">{r.markdown || '— sin contenido extraído —'}</pre></ScrollArea>
                 </div>
               </div>
 
@@ -442,7 +443,7 @@ export function KnowledgePage() {
                   <ul className="mt-1 space-y-0.5">
                     {r.version.quality_findings.map((f, i) => (
                       <li key={`${f.code}-${i}`} className={SEVERITY_CLS[f.severity] ?? ''}>
-                        <span className="font-mono">{f.severity}</span> · {f.code}{f.detail ? ` — ${f.detail}` : ''}
+                        <Code value={f.severity} /> · <Code value={f.code} />{f.detail ? ` — ${f.detail}` : ''}
                       </li>
                     ))}
                   </ul>
@@ -452,12 +453,12 @@ export function KnowledgePage() {
 
               <div>
                 <h3 className="font-semibold text-slate-800">Fragmentos indexados ({r.chunks.length})</h3>
-                <div className="max-h-64 overflow-y-auto">
+                <ScrollArea label="Fragmentos indexados" className="max-h-64 overflow-y-auto">
                   <table className="min-w-full text-left">
                     <thead className="text-slate-500"><tr><th className="pr-2">#</th><th className="pr-2">Sección</th><th className="pr-2">Ubicación en el original</th><th>Contenido</th></tr></thead>
                     <tbody>
                       {r.chunks.map((c) => (
-                        <tr key={c.id} className={c.is_active ? '' : 'text-slate-400 line-through'}>
+                        <tr key={c.id} className={c.is_active ? '' : 'text-slate-500 line-through'}>
                           <td className="pr-2 align-top">{c.chunk_index}</td>
                           <td className="pr-2 align-top">{c.section_title}</td>
                           <td className="pr-2 align-top whitespace-nowrap">{locatorText(c)}</td>
@@ -466,7 +467,7 @@ export function KnowledgePage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollArea>
               </div>
 
               <div className="flex flex-wrap items-end gap-2 border-t border-slate-200 pt-3">
@@ -515,7 +516,7 @@ export function KnowledgePage() {
             <p className="text-xs text-slate-500">
               Vector: <span className="font-mono">{ragSearchQuery.data.embeddingModel}</span>
               {!ragSearchQuery.data.embeddingIsProduction && <span className="text-amber-800"> (desarrollo, no productivo)</span>} • Roles ACL:{' '}
-              <span className="font-mono">{ragSearchQuery.data.aclRolesApplied.join(', ')}</span>
+              <span title={ragSearchQuery.data.aclRolesApplied.join(', ')}>{ragSearchQuery.data.aclRolesApplied.map(humanize).join(', ')}</span>
             </p>
             {ragSearchQuery.data.results.length === 0 ? (
               <p className="flex items-center gap-1.5 text-xs text-amber-700">
@@ -542,7 +543,7 @@ export function KnowledgePage() {
       {docsQuery.isLoading ? (
         <LoadingState />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <ScrollArea label="Documentos" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
               <tr>
@@ -610,7 +611,7 @@ export function KnowledgePage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

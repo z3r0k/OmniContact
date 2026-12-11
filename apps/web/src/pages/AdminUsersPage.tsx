@@ -4,6 +4,7 @@ import { CheckCircle2, KeyRound, Shield, UserPlus, Users } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ErrorBanner, KpiCard, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { ScrollArea } from '../components/ScrollArea';
 
 interface IamRoleRef {
   id: string;
@@ -197,8 +198,9 @@ export function AdminUsersPage() {
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Nombre completo *</label>
+              <label htmlFor="nuevo-usuario-1" className="block text-xs font-medium text-slate-700">Nombre completo *</label>
               <input
+                id="nuevo-usuario-1"
                 required
                 minLength={2}
                 value={fullName}
@@ -208,8 +210,9 @@ export function AdminUsersPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Correo corporativo *</label>
+              <label htmlFor="nuevo-usuario-2" className="block text-xs font-medium text-slate-700">Correo corporativo *</label>
               <input
+                id="nuevo-usuario-2"
                 required
                 type="email"
                 value={email}
@@ -219,8 +222,9 @@ export function AdminUsersPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Contraseña inicial (mín. 8) *</label>
+              <label htmlFor="nuevo-usuario-3" className="block text-xs font-medium text-slate-700">Contraseña inicial (mín. 8) *</label>
               <input
+                id="nuevo-usuario-3"
                 required
                 minLength={8}
                 type="text"
@@ -230,8 +234,9 @@ export function AdminUsersPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Código empleado</label>
+              <label htmlFor="nuevo-usuario-4" className="block text-xs font-medium text-slate-700">Código empleado</label>
               <input
+                id="nuevo-usuario-4"
                 value={employeeCode}
                 onChange={(e) => setEmployeeCode(e.target.value)}
                 placeholder="ACME-9001"
@@ -239,8 +244,9 @@ export function AdminUsersPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Cargo</label>
+              <label htmlFor="nuevo-usuario-5" className="block text-xs font-medium text-slate-700">Cargo</label>
               <input
+                id="nuevo-usuario-5"
                 value={jobTitle}
                 onChange={(e) => setJobTitle(e.target.value)}
                 placeholder="Asesor Senior Omnicanal"
@@ -267,8 +273,7 @@ export function AdminUsersPage() {
                     checked={newRoleIds.includes(r.id)}
                     onChange={() => selectRole(newRoleIds, r.id, setNewRoleIds)}
                   />
-                  <span>{r.name}</span>
-                  <span className="font-mono text-[10px] opacity-70">({r.code})</span>
+                  <span title={r.code}>{r.name}</span>
                 </label>
               ))}
             </div>
@@ -304,12 +309,12 @@ export function AdminUsersPage() {
             <button
               type="button"
               onClick={() => setEditingUser(null)}
-              className="text-xs font-medium text-slate-500 hover:text-slate-800"
+              className="text-xs font-medium text-slate-600 hover:text-slate-800"
             >
               Cerrar
             </button>
           </div>
-          <div className="mt-3 flex max-h-44 flex-wrap gap-2 overflow-y-auto">
+          <ScrollArea label="Roles disponibles" className="mt-3 flex max-h-44 flex-wrap gap-2 overflow-y-auto">
             {roles.map((r) => (
               <label
                 key={r.id}
@@ -325,11 +330,10 @@ export function AdminUsersPage() {
                   checked={editingRoleIds.includes(r.id)}
                   onChange={() => selectRole(editingRoleIds, r.id, setEditingRoleIds)}
                 />
-                <span>{r.name}</span>
-                <span className="font-mono text-[10px] opacity-80">({r.code})</span>
+                <span title={r.code}>{r.name}</span>
               </label>
             ))}
-          </div>
+          </ScrollArea>
           <div className="mt-3 flex justify-end gap-2">
             <button
               type="button"
@@ -365,7 +369,7 @@ export function AdminUsersPage() {
       {usersQuery.isLoading ? (
         <LoadingState />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <ScrollArea label="Usuarios" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
               <tr>
@@ -392,17 +396,17 @@ export function AdminUsersPage() {
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">
                       {u.roles.length === 0 ? (
-                        <span className="text-xs text-slate-400">Sin rol asignado</span>
+                        <span className="text-xs text-slate-500">Sin rol asignado</span>
                       ) : (
                         u.roles.map((r) => (
                           <span
                             key={r.id}
-                            title={r.breakGlass ? 'Acceso de emergencia temporal: vence solo' : undefined}
-                            className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium ${
+                            title={r.breakGlass ? `${r.code} · acceso de emergencia temporal: vence solo` : r.code}
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                               r.breakGlass ? 'bg-amber-100 text-amber-800' : 'bg-indigo-50 text-indigo-700'
                             }`}
                           >
-                            {r.code}
+                            {r.name}
                             {r.breakGlass ? ' · temporal' : ''}
                           </span>
                         ))
@@ -448,7 +452,7 @@ export function AdminUsersPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

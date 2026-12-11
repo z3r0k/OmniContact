@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch, can } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { Code, ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { humanize } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 /**
  * Fase 10: pronóstico con baselines validados fuera de muestra.
@@ -117,7 +119,7 @@ export function WfmPage() {
             Canal
             <select value={channelType} onChange={(e) => setChannelType(e.target.value as (typeof CHANNELS)[number])}
               className="mt-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
-              {CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
+              {CHANNELS.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}
             </select>
           </label>
           <button type="button" disabled={busy} onClick={() => backtest.mutate()}
@@ -133,12 +135,13 @@ export function WfmPage() {
 
       {lastForecast?.status === 'INSUFFICIENT_HISTORY' && (
         <NoticeBanner title="Histórico insuficiente: no se generó pronóstico">
-          <span className="font-mono text-xs">{JSON.stringify(lastForecast.insufficiency)}</span>
+          {String(lastForecast.insufficiency?.usableDays ?? lastForecast.insufficiency?.availableDays ?? 0)} días útiles de{' '}
+          {String(lastForecast.insufficiency?.requiredDays ?? '—')} requeridos.
         </NoticeBanner>
       )}
       {chart.length > 0 && (
         <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="mb-4 text-base font-bold text-slate-900">Pronóstico con intervalo P10–P90 ({lastForecast?.model})</h2>
+          <h2 className="mb-4 text-base font-bold text-slate-900">Pronóstico con intervalo P10–P90 (<Code value={lastForecast?.model} />)</h2>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chart}>
@@ -161,7 +164,7 @@ export function WfmPage() {
       <Section title="Dataset operativo (derivado de conversaciones)">
         {(d?.dataset ?? []).length === 0 ? <Empty text="Aún no hay dataset. Reconstrúyalo desde las conversaciones." /> : (
           <Table head={['Tipo de trabajo', 'Canal', 'Cola', 'Desde', 'Hasta', 'Días con volumen', 'Volumen']}
-            rows={d!.dataset.map((r) => [r.work_type, r.channel_type, r.queue_name ?? 'Todas', r.first_date, r.last_date, r.days_with_volume, r.total_volume])} />
+            rows={d!.dataset.map((r) => [<Code value={r.work_type} />, <Code value={r.channel_type} />, r.queue_name ?? 'Todas', r.first_date, r.last_date, r.days_with_volume, r.total_volume])} />
         )}
       </Section>
 
@@ -169,10 +172,10 @@ export function WfmPage() {
         {(d?.backtests ?? []).length === 0 ? <Empty text="Sin backtests." /> : d!.backtests.map((b) => (
           <div key={b.id} className="border-b border-slate-100 p-4 last:border-0">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-900">{b.channel_type} · {b.work_type} · {b.interval_minutes} min</span>
+              <span className="font-semibold text-slate-900"><Code value={b.channel_type} /> · <Code value={b.work_type} /> · {b.interval_minutes} min</span>
               <StatusBadge status={b.status} />
               {b.threshold_check && <StatusBadge status={b.threshold_check.status} />}
-              <span className="text-slate-500">Referencia {b.reference_model ?? '—'} · mejor {b.best_model ?? '—'}
+              <span className="text-slate-500">Referencia: <Code value={b.reference_model} /> · mejor: <Code value={b.best_model} />
                 {b.best_beats_reference === false && ' (no supera a la referencia)'}</span>
             </div>
             {b.status === 'INSUFFICIENT_HISTORY' ? (
@@ -180,7 +183,7 @@ export function WfmPage() {
                 de {b.insufficiency?.requiredDays ?? '—'} requeridos.</p>
             ) : (
               <Table head={['Modelo', 'WAPE', 'MASE', 'Sesgo', 'MAE', 'Cobertura P10–P90']}
-                rows={(b.results ?? []).map((r) => [r.model, fmt(r.metrics.wape), fmt(r.metrics.mase), fmt(r.metrics.bias), fmt(r.metrics.mae), fmt(r.metrics.intervalCoverage, 2)])} />
+                rows={(b.results ?? []).map((r) => [<Code value={r.model} />, fmt(r.metrics.wape), fmt(r.metrics.mase), fmt(r.metrics.bias), fmt(r.metrics.mae), fmt(r.metrics.intervalCoverage, 2)])} />
             )}
           </div>
         ))}
@@ -189,21 +192,21 @@ export function WfmPage() {
       <Section title="Pronósticos (último por segmento)">
         {(d?.forecasts ?? []).length === 0 ? <Empty text="Sin pronósticos." /> : (
           <Table head={['Canal', 'Estado', 'Modelo', 'Horizonte', 'AHT confiable', 'Shrinkage']}
-            rows={d!.forecasts.map((f) => [f.channel_type, f.status, f.selection?.model ?? '—',
+            rows={d!.forecasts.map((f) => [<Code value={f.channel_type} />, <Code value={f.status} />, <Code value={f.selection?.model} />,
               `${f.horizon_start?.slice(0, 10)} → ${f.horizon_end?.slice(0, 10)}`,
-              f.capacity?.aht ? (f.capacity.aht.reliable ? 'Sí' : 'No') : '—', f.capacity?.shrinkage?.status ?? '—'])} />
+              f.capacity?.aht ? (f.capacity.aht.reliable ? 'Sí' : 'No') : '—', <Code value={f.capacity?.shrinkage?.status} />])} />
         )}
       </Section>
 
       {lastForecast?.capacity && (
         <p className="-mt-4 mb-6 text-xs text-slate-600">
-          Dotación: <StatusBadge status={lastForecast.capacity.staffing.status} /> {lastForecast.capacity.staffing.method ?? ''}
-          {lastForecast.capacity.staffing.reason && ` — ${lastForecast.capacity.staffing.reason}`} · Shrinkage: {lastForecast.capacity.shrinkage.status}
+          Dotación: <StatusBadge status={lastForecast.capacity.staffing.status} /> {lastForecast.capacity.staffing.method && <Code value={lastForecast.capacity.staffing.method} />}
+          {lastForecast.capacity.staffing.reason && ` — ${humanize(lastForecast.capacity.staffing.reason)}`} · Shrinkage: <Code value={lastForecast.capacity.shrinkage.status} />
           {lastForecast.capacity.shrinkage.pct !== undefined && ` (${lastForecast.capacity.shrinkage.pct} %)`}
         </p>
       )}
 
-      <Section title={`Capacidad medida — ${channelType} (últimos 28 días)`}>
+      <Section title={`Capacidad medida — ${humanize(channelType)} (últimos 28 días)`}>
         {!cap ? <Empty text="Sin datos de capacidad." /> : (
           <>
             <Table head={['Variable', 'Valor', 'Muestra', 'Mínimo', 'Confiable']}
@@ -218,7 +221,7 @@ export function WfmPage() {
         )}
         {canManage && (
           <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 p-4 text-xs">
-            <span className="font-semibold text-slate-700">Declarar objetivo para {channelType}:</span>
+            <span className="font-semibold text-slate-700">Declarar objetivo para {humanize(channelType)}:</span>
             <input placeholder="% (ej. 80)" value={sl.targetPct} onChange={(e) => setSl({ ...sl, targetPct: e.target.value })}
               className="w-24 rounded-lg border border-slate-300 px-2 py-1" />
             <input placeholder="segundos (ej. 20)" value={sl.thresholdSec} onChange={(e) => setSl({ ...sl, thresholdSec: e.target.value })}
@@ -236,22 +239,22 @@ export function WfmPage() {
       <Section title="Objetivos de nivel de servicio declarados">
         {(d?.serviceLevelTargets ?? []).length === 0 ? <Empty text="Sin objetivos: Erlang C no se calcula." /> : (
           <Table head={['Canal', 'Cola', 'Objetivo', 'Justificación', 'Declarado por']}
-            rows={d!.serviceLevelTargets.map((x) => [x.channel_type, x.queue_name ?? 'Todas', `${Math.round(Number(x.target_pct) * 100)} % en ${x.threshold_sec} s`,
+            rows={d!.serviceLevelTargets.map((x) => [<Code value={x.channel_type} />, x.queue_name ?? 'Todas', `${Math.round(Number(x.target_pct) * 100)} % en ${x.threshold_sec} s`,
               x.rationale, x.declared_by_name ?? '—'])} />
         )}
       </Section>
 
       <Section title="Umbrales de aceptación declarados por WFM">
-        {(d?.thresholds ?? []).length === 0 ? <Empty text="Sin umbrales aprobados: los backtests se reportan como SIN_UMBRAL_APROBADO." /> : (
+        {(d?.thresholds ?? []).length === 0 ? <Empty text="Sin umbrales aprobados: los backtests aparecen como «Sin umbral aprobado»." /> : (
           <Table head={['Métrica', 'Valor', 'Tipo de trabajo', 'Justificación', 'Declarado por']}
-            rows={d!.thresholds.map((t) => [t.metric, t.value, t.work_type ?? 'Todos', t.rationale, t.declared_by_name ?? '—'])} />
+            rows={d!.thresholds.map((t) => [<Code value={t.metric} />, t.value, t.work_type ? <Code value={t.work_type} /> : 'Todos', t.rationale, t.declared_by_name ?? '—'])} />
         )}
       </Section>
 
       <Section title="Demostración (seed, no operativo)">
         <p className="px-4 pt-3 text-xs text-amber-700">{d?.demo.notice}</p>
         <Table head={['Modelo', 'Algoritmo', 'Canal', 'WAPE', 'Sesgo', 'MAE']}
-          rows={(d?.demo.accuracy ?? []).map((a) => [a.forecast_model_code, a.algorithm_family, a.channel_type, a.wape, a.bias, a.mae])} />
+          rows={(d?.demo.accuracy ?? []).map((a) => [a.forecast_model_code, <Code value={a.algorithm_family} />, <Code value={a.channel_type} />, a.wape, a.bias, a.mae])} />
       </Section>
     </div>
   );
@@ -259,10 +262,10 @@ export function WfmPage() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mb-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+    <ScrollArea label={title} className="mb-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-200 px-4 py-3 font-bold text-slate-900">{title}</div>
       {children}
-    </div>
+    </ScrollArea>
   );
 }
 

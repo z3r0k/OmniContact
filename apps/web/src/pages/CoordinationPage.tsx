@@ -5,6 +5,7 @@ import { apiFetch } from '../api/client';
 import { ErrorBanner, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
 import { CaseResponses } from './coordination/CaseResponses';
+import { ScrollArea } from '../components/ScrollArea';
 
 export function CoordinationPage() {
   const qc = useQueryClient();
@@ -221,7 +222,7 @@ export function CoordinationPage() {
             tab === 'work-items' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-700'
           }`}
         >
-          Work Items de Coordinación ({workItemsQuery.data?.total ?? 0})
+          Tareas de coordinación ({workItemsQuery.data?.total ?? 0})
         </button>
       </div>
 
@@ -229,7 +230,7 @@ export function CoordinationPage() {
         casesQuery.isLoading ? (
           <LoadingState />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <ScrollArea label="Casos" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                 <tr>
@@ -275,7 +276,7 @@ export function CoordinationPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )
       ) : workItemsQuery.isLoading ? (
         <LoadingState />
@@ -318,7 +319,7 @@ export function CoordinationPage() {
                   onClick={() => decideWorkItemMutation.mutate(wi.id)}
                   className="mt-3 w-full rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                 >
-                  Aprobar y Resolver Work Item
+                  Aprobar y resolver la tarea
                 </button>
               )}
             </div>

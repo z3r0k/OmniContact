@@ -62,7 +62,7 @@ export function WorkspaceLayout() {
           .filter((group) => group.items.length > 0)
           .map((group) => (
           <div key={group.title}>
-            <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {group.title}
             </p>
             <ul className="space-y-1">
@@ -84,7 +84,7 @@ export function WorkspaceLayout() {
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span className="flex flex-col leading-tight">
                         <span>{item.label}</span>
-                        <span className="text-[10px] font-normal opacity-70">{item.hint}</span>
+                        <span className="text-[10px] font-normal">{item.hint}</span>
                       </span>
                     </NavLink>
                   </li>
@@ -150,7 +150,7 @@ export function WorkspaceLayout() {
             <div className="flex items-center gap-2 text-xs text-slate-600">
               {/* Fase 9: estado REAL de la conexión en tiempo real (antes era un indicador fijo) */}
               <ConnectionIndicator />
-              <span className="hidden text-slate-400 sm:inline">•</span>
+              <span className="hidden text-slate-500 sm:inline">•</span>
               <span className="hidden text-slate-500 sm:inline">Zona horaria: {user?.timezone}</span>
             </div>
           </div>

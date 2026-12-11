@@ -4,6 +4,7 @@ import { CheckCircle2, Lock, Plus, Save, Shield, ShieldAlert } from 'lucide-reac
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ErrorBanner, LoadingState, PageHeader } from '../components/UiPrimitives';
+import { ScrollArea } from '../components/ScrollArea';
 
 interface RoleRow {
   id: string;
@@ -215,7 +216,7 @@ export function AdminRolesPage() {
       ) : (
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Roles List */}
-          <div className="max-h-[72vh] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 lg:col-span-4">
+          <ScrollArea label="Roles de la organización" className="max-h-[72vh] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 lg:col-span-4">
             <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
               Roles de la organización ({roles.length})
             </p>
@@ -236,20 +237,19 @@ export function AdminRolesPage() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-bold text-slate-900">{r.name}</span>
+                  <span title={r.code} className="truncate text-sm font-bold text-slate-900">{r.name}</span>
                   {r.is_system_role && (
                     <span className="inline-flex items-center gap-0.5 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
                       <Lock className="h-2.5 w-2.5" /> SISTEMA
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 font-mono text-xs text-indigo-700">{r.code}</p>
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-slate-600">
                   {r.permission_ids.length} permisos • {r.users_count} usuarios
                 </p>
               </button>
             ))}
-          </div>
+          </ScrollArea>
 
           {/* Permissions Matrix */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-8">
@@ -260,8 +260,7 @@ export function AdminRolesPage() {
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      Permisos de <span className="text-indigo-700">{activeRole.name}</span>{' '}
-                      <span className="font-mono text-xs text-slate-500">({activeRole.code})</span>
+                      Permisos de <span title={activeRole.code} className="text-indigo-700">{activeRole.name}</span>
                     </h2>
                     <p className="text-xs text-slate-500">
                       {selectedPerms.length} permisos seleccionados de {permsQuery.data?.items.length ?? 0} disponibles
@@ -286,7 +285,7 @@ export function AdminRolesPage() {
                   className="mb-4 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                 />
 
-                <div className="max-h-[56vh] space-y-4 overflow-y-auto pr-1">
+                <ScrollArea label="Permisos del rol" className="max-h-[56vh] space-y-4 overflow-y-auto pr-1">
                   {groupedPermissions.map(([domain, perms]) => (
                     <div key={domain} className="rounded-xl border border-slate-200 p-3">
                       <h3 className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -324,7 +323,7 @@ export function AdminRolesPage() {
                       </div>
                     </div>
                   ))}
-                </div>
+                </ScrollArea>
               </>
             )}
           </div>

@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ClipboardCheck, FileText, IdCard, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { apiFetch } from '../../api/client';
 import { ErrorBanner, LoadingState, StatusBadge } from '../../components/UiPrimitives';
-import { humanize } from '../../i18n/labels';
+import { explainAcwDraft, humanize } from '../../i18n/labels';
 
 /**
  * Fase 9 — Paneles del escritorio del asesor. Muestran lo que el servidor entrega con los permisos de
@@ -257,7 +257,7 @@ export function AcwPanel({ conversationId, conversationStatus, acw, onDone, disa
     <div className="space-y-2 text-xs">
       {acw && (
         <div className="rounded bg-slate-50 p-2 text-slate-700">
-          <p><strong>Borrador del sistema:</strong> {acw.ai_draft_summary}</p>
+          <p><strong>Borrador del sistema:</strong> {explainAcwDraft(acw.ai_draft_summary)}</p>
           {acw.human_final_summary && <p className="mt-1"><strong>Versión confirmada:</strong> {acw.human_final_summary}</p>}
           <p className="mt-1">Estado: <StatusBadge status={acw.approval_status} />
             {acw.acw_duration_source === 'SERVER_MEASURED' && acw.acw_duration_sec != null ? ` · Tiempo de cierre: ${acw.acw_duration_sec} s (medido por el sistema)` : ''}

@@ -111,6 +111,8 @@ services:
       - ./database/scripts/41_case_responses_and_routing_admin.sql:/docker-entrypoint-initdb.d/30_case_responses_and_routing_admin.sql:ro
       # Go-Live F13-09 y F13-10: mínimo privilegio sobre cuentas, organizaciones y catálogos comunes
       - ./database/scripts/42_least_privilege_identity_and_catalogs.sql:/docker-entrypoint-initdb.d/31_least_privilege_identity_and_catalogs.sql:ro
+      # Go-Live F13-14: el texto enviado de una sugerencia de IA lo escribe la base cuando consta el envío
+      - ./database/scripts/43_ai_sent_text_from_delivery.sql:/docker-entrypoint-initdb.d/32_ai_sent_text_from_delivery.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

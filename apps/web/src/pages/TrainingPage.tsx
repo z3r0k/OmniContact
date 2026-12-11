@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GraduationCap } from 'lucide-react';
 import { apiFetch, can } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
+import { Code, ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
 
 /**
@@ -160,7 +160,7 @@ export function TrainingPage() {
                 <p className="mt-2 text-xs text-slate-500">{r.rationale}</p>
                 {r.evidence && (
                   <p className="mt-2 font-mono text-[11px] text-slate-600">
-                    {r.evidence.metric} {r.evidence.key !== r.evidence.metric && r.evidence.key}: {pct(r.evidence.value)} (n={r.evidence.n}) •
+                    <Code value={r.evidence.metric} /> {r.evidence.key !== r.evidence.metric && r.evidence.key}: {pct(r.evidence.value)} (n={r.evidence.n}) •
                     umbral {pct(r.evidence.threshold)} • organización {pct(r.evidence.tenantRate)} • {r.evidence.evidenceIdsTotal} registros
                   </p>
                 )}

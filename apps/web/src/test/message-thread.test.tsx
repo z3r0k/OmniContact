@@ -47,3 +47,31 @@ describe('F13-03 — hilo de mensajes', () => {
     expect(screen.getAllByText(/^Mensaje \d+$/)).toHaveLength(131);
   });
 });
+
+describe('F13-14 — estado de la entrega en el hilo', () => {
+  const out = (n: number, extra: Partial<ThreadMessage>): ThreadMessage => ({ ...msg(n), direction: 'OUTBOUND', sender_type: 'HUMAN_AGENT', ...extra });
+
+  it('dice qué pasó con cada mensaje y por qué no salió, y conserva el código', () => {
+    render(<MessageThread conversationId="c1" latest={[
+      msg(1),
+      out(2, { delivery_status: 'SENT', ai_interaction_id: 'ai-1' }),
+      out(3, { delivery_status: 'QUEUED' }),
+      out(4, { delivery_status: 'BLOCKED', delivery_reason: 'CONTACT_OPTED_OUT' }),
+      out(5, { delivery_status: 'FAILED', delivery_reason: 'SMTP_550' }),
+      out(6, {}),
+    ]} />);
+    expect(screen.getByText('Enviado')).toHaveAttribute('title', 'SENT');
+    expect(screen.getByText(/Basado en una sugerencia del asistente/)).toBeInTheDocument();
+    expect(screen.getByText('En cola: todavía no ha salido')).toBeInTheDocument();
+    expect(screen.getByText('No se envió. El cliente se dio de baja de este canal. Use otro medio')).toHaveAttribute('title', 'BLOCKED · CONTACT_OPTED_OUT');
+    expect(screen.getByText('El envío falló. El servidor de correo rechazó el mensaje')).toBeInTheDocument();
+    expect(screen.getAllByText(/^(Enviado|En cola|No se envió|El envío falló)/)).toHaveLength(4); // sin entrega registrada no se afirma nada
+  });
+
+  it('el hilo se puede enfocar con el teclado y tiene nombre', () => {
+    render(<MessageThread conversationId="c1" latest={range(1, 3)} />);
+    const log = screen.getByRole('log', { name: 'Mensajes de la conversación' });
+    log.focus();
+    expect(log).toHaveFocus();
+  });
+});

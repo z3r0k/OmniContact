@@ -4,7 +4,8 @@ import { Bot, PlugZap, Power, Route } from 'lucide-react';
 import { apiFetch, can } from '../api/client';
 import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
-import { explainRoutingReason, humanize } from '../i18n/labels';
+import { explainRoutingReason, humanize, translate } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 interface ChannelAccount {
   id: string;
@@ -95,7 +96,7 @@ export function AdminChannelsPage() {
           ) : channelsQuery.isError ? (
             <ErrorBanner message={(channelsQuery.error as Error).message} />
           ) : (
-            <div className="overflow-x-auto">
+            <ScrollArea label="Cuentas de canal" className="overflow-x-auto">
               <table className="w-full min-w-[720px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -115,7 +116,7 @@ export function AdminChannelsPage() {
                         <td className="px-3 py-2">{humanize(c.channel_type)}</td>
                         <td className="px-3 py-2">
                           <p className="font-medium text-slate-900">{c.account_name}</p>
-                          <p className="text-xs text-slate-500">{c.provider}</p>
+                          <p className="text-xs text-slate-500" title={c.provider}>{translate(c.provider) ?? c.provider}</p>
                         </td>
                         <td className="px-3 py-2"><StatusBadge status={c.status} /></td>
                         <td className="px-3 py-2">{c.webhookSecretConfigured ? 'Sí' : <span className="text-amber-700">No — no recibirá mensajes</span>}</td>
@@ -141,7 +142,7 @@ export function AdminChannelsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
         </section>
       )}

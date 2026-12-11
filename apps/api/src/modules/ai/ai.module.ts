@@ -775,9 +775,10 @@ export class AiService {
               : 'Esta respuesta fue bloqueada por falta de evidencia o riesgo de seguridad; redacta una respuesta propia.',
           );
         }
+        // F13-14: aprobar no es enviar. final_sent_text lo escribe la base cuando consta la entrega (migración 43).
         const res = await client.query(
           `UPDATE ai.ai_interactions
-           SET approved_by_user_id = $2, approved_at = now(), final_sent_text = COALESCE(final_sent_text, answer_draft)
+           SET approved_by_user_id = $2, approved_at = now()
            WHERE id = $1
            RETURNING *`,
           [interactionId, user.userId],

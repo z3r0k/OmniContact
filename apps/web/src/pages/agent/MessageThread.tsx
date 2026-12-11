@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, User } from 'lucide-react';
 import { apiFetch } from '../../api/client';
-import { humanize } from '../../i18n/labels';
+import { explainDeliveryReason, humanize } from '../../i18n/labels';
 
 export interface ThreadMessage {
   id: string;
@@ -10,6 +10,10 @@ export interface ThreadMessage {
   content_type: string;
   body_text: string;
   sent_at: string;
+  ai_interaction_id?: string | null;
+  /** Estado de la entrega al cliente; vacío si el mensaje no tiene una entrega registrada. */
+  delivery_status?: string | null;
+  delivery_reason?: string | null;
 }
 export interface ThreadPage {
   hasMore: boolean;
@@ -30,6 +34,21 @@ const SENDER_LABEL: Record<string, string> = {
   SUPERVISOR: 'Supervisor',
 };
 
+/** F13-14: qué pasó con un mensaje saliente, en palabras de la operación. `bad` = el cliente no lo recibió o no se sabe. */
+export function deliveryText(status: string, reason?: string | null): { text: string; bad: boolean } {
+  const why = explainDeliveryReason(status === 'DLQ' ? 'RETRIES_EXHAUSTED' : reason);
+  const withWhy = (t: string) => (why ? `${t}. ${why}` : t);
+  switch (status) {
+    case 'QUEUED': case 'SENDING': return { text: 'En cola: todavía no ha salido', bad: false };
+    case 'SENT': return { text: 'Enviado', bad: false };
+    case 'DELIVERED': return { text: 'Entregado', bad: false };
+    case 'READ': return { text: 'Leído', bad: false };
+    case 'BLOCKED': return { text: withWhy('No se envió'), bad: true };
+    case 'UNCONFIRMED': return { text: withWhy('Envío sin confirmar'), bad: true };
+    default: return { text: withWhy('El envío falló'), bad: true };
+  }
+}
+
 /**
  * Une lo ya mostrado con la última página del servidor. Si no comparten ningún mensaje y el servidor
  * tiene más, entre ambas hay un hueco (llegaron más de una página sin conexión): se descarta lo viejo y
@@ -41,6 +60,11 @@ export function mergeLatest(prev: ThreadState, latest: ThreadMessage[], page: Th
   if (firstShared <= 0) return { messages: latest, page };
   // `latest` sustituye a las copias antiguas; delante queda solo lo que ya no cabe en la última página
   return { messages: [...prev.messages.filter((m) => !ids.has(m.id)), ...latest], page: prev.page };
+}
+
+function DeliveryNote({ status, reason }: { status: string; reason?: string | null }) {
+  const d = deliveryText(status, reason);
+  return <span title={reason ? `${status} · ${reason}` : status} className={d.bad ? 'font-semibold text-rose-700' : undefined}>{d.text}</span>;
 }
 
 /** Conversación: muestra lo más reciente y permite cargar lo anterior bajo demanda (F13-03). */
@@ -96,7 +120,9 @@ export function MessageThread({ conversationId, latest, latestPage }: { conversa
       }}
       className="flex-1 space-y-3 overflow-y-auto p-4"
       style={{ maxHeight: '420px' }}
-      aria-live="polite"
+      tabIndex={0}
+      role="log"
+      aria-label="Mensajes de la conversación"
     >
       {thread.page.hasMore && (
         <div className="text-center">
@@ -112,7 +138,7 @@ export function MessageThread({ conversationId, latest, latestPage }: { conversa
         </div>
       )}
       {thread.messages.length === 0 ? (
-        <p className="text-center text-xs text-slate-400">Todavía no hay mensajes en esta conversación.</p>
+        <p className="text-center text-xs text-slate-500">Todavía no hay mensajes en esta conversación.</p>
       ) : (
         thread.messages.map((m) => (
           <div key={m.id} className={`flex flex-col ${m.direction === 'INBOUND' ? 'items-start' : 'items-end'}`}>
@@ -127,13 +153,19 @@ export function MessageThread({ conversationId, latest, latestPage }: { conversa
                       : 'bg-indigo-600 text-white'
               }`}
             >
-              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase opacity-75">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase">
                 {m.sender_type === 'AI_AGENT' ? <Bot className="h-3 w-3" aria-hidden="true" /> : <User className="h-3 w-3" aria-hidden="true" />}
                 <span>{m.direction === 'INTERNAL' ? 'Nota interna' : SENDER_LABEL[m.sender_type] ?? humanize(m.sender_type)}</span>
                 <span className="font-normal normal-case">· {new Date(m.sent_at).toLocaleString()}</span>
               </div>
               <p className="whitespace-pre-wrap">{m.body_text}</p>
             </div>
+            {m.direction === 'OUTBOUND' && (m.delivery_status || (m.ai_interaction_id && m.sender_type !== 'AI_AGENT')) && (
+              <p className="mt-0.5 max-w-[85%] text-right text-[11px] text-slate-600">
+                {m.delivery_status && <DeliveryNote status={m.delivery_status} reason={m.delivery_reason} />}
+                {m.ai_interaction_id && m.sender_type !== 'AI_AGENT' && <span>{m.delivery_status ? ' · ' : ''}Basado en una sugerencia del asistente</span>}
+              </p>
+            )}
           </div>
         ))
       )}

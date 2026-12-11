@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, Check, Users } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { KpiCard, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { ScrollArea } from '../components/ScrollArea';
 
 export function SupervisorPage() {
   const qc = useQueryClient();
@@ -127,7 +128,7 @@ export function SupervisorPage() {
             <BellRing className="h-4 w-4 text-rose-600" />
             Alertas activas (sentimiento, SLA y calidad)
           </h2>
-          <div className="max-h-96 space-y-2.5 overflow-y-auto">
+          <ScrollArea label="Alertas activas" className="max-h-96 space-y-2.5 overflow-y-auto">
             {alertError && <p className="text-xs text-rose-700">{alertError}</p>}
             {alerts.length === 0 && <p className="text-xs text-slate-500">Sin alertas activas.</p>}
             {alerts.map((al) => (
@@ -164,7 +165,7 @@ export function SupervisorPage() {
                 </div>
               </div>
             ))}
-          </div>
+          </ScrollArea>
           <p className="mt-3 text-[11px] text-slate-500">
             Las alertas de sentimiento son señales de apoyo (frustración, urgencia, riesgo de reclamo) sobre mensajes de clientes; no evalúan a asesores ni sustentan decisiones laborales.
           </p>
@@ -176,7 +177,7 @@ export function SupervisorPage() {
             <Users className="h-4 w-4 text-indigo-600" />
             Capacidad y Presencia de Agentes
           </h2>
-          <div className="max-h-96 overflow-y-auto">
+          <ScrollArea label="Presencia de los asesores" className="max-h-96 overflow-y-auto">
             <table className="min-w-full divide-y divide-slate-200 text-xs">
               <thead className="bg-slate-50 text-left font-semibold uppercase text-slate-500">
                 <tr>
@@ -201,7 +202,7 @@ export function SupervisorPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         </div>
       </div>
     </div>

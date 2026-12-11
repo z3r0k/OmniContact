@@ -108,7 +108,8 @@ describe('Fase 6 — Knowledge Studio en la interfaz', () => {
     expect(await screen.findByText('Hoja «Tarifas»')).toBeInTheDocument();
     expect(screen.getByText('Markdown normalizado')).toBeInTheDocument();
     expect(screen.getByText(/hoja «Tarifas» · A2:B4 · tabla Tarifas!T1/)).toBeInTheDocument();
-    expect(screen.getByText(/HIDDEN_SHEETS/)).toBeInTheDocument();
+    // F13-19: el hallazgo se lee en claro y conserva su código en el aviso emergente
+    expect(screen.getByText('Hojas ocultas')).toHaveAttribute('title', 'HIDDEN_SHEETS');
     expect(screen.getByText(/desarrollo, integración pendiente/)).toBeInTheDocument();
     const approve = screen.getByRole('button', { name: 'Aprobar reconociendo advertencias' });
     expect(approve).toBeDisabled();

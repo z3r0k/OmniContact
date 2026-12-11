@@ -3,8 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch, apiUrl, can, getStoredToken } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
+import { Code, ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, SuccessBanner } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 /**
  * Fase 11 — Indicadores. Todo sale del motor de KPI: fuentes operativas, ventana en la zona horaria
@@ -56,11 +57,11 @@ function fmtValue(k: Pick<Kpi, 'unit' | 'value'>) {
 }
 
 function DefinitionTag({ k }: { k: Kpi }) {
-  if (!k.definition) return <span className="text-[11px] text-slate-400">sin definición</span>;
+  if (!k.definition) return <span className="text-[11px] text-slate-500">sin definición</span>;
   const d = k.definition;
   return (
     <span className={`text-[11px] ${d.status === 'APPROVED' ? 'text-emerald-700' : 'text-amber-700'}`}
-      title={`Owner: ${d.ownerRole}${Object.keys(d.parameters).length ? ` · Parámetros: ${JSON.stringify(d.parameters)}` : ''}`}>
+      title={`Responsable: ${d.ownerRole}${Object.keys(d.parameters).length ? ` · Parámetros: ${JSON.stringify(d.parameters)}` : ''}`}>
       v{d.version} {d.status === 'APPROVED' ? 'aprobada' : 'propuesta, sin aprobar'}{d.outdated ? ' · desactualizada' : ''}
     </span>
   );
@@ -93,7 +94,7 @@ function KpiGrid({ title, items }: { title: string; items?: Kpi[] }) {
 }
 
 function Cell({ k }: { k?: Kpi }) {
-  if (!k) return <td className="px-3 py-2 text-slate-400">—</td>;
+  if (!k) return <td className="px-3 py-2 text-slate-500">—</td>;
   return (
     <td className="px-3 py-2 font-mono text-xs" title={k.status === 'NO_DISPONIBLE' ? humanize(k.reason ?? '') : k.unit === 'RATIO' ? `${k.numerator} / ${k.denominator}` : undefined}>
       {k.status === 'CALCULADO' ? fmtValue(k) : <span className="text-amber-700">n/d</span>}
@@ -105,7 +106,7 @@ function KeyedTable({ rows, codes, keyLabel, labelOf }: { rows: Keyed[]; codes: 
   if (!rows.length) return <p className="text-sm text-slate-500">Sin datos operativos en el periodo.</p>;
   const names = new Map(rows[0].kpis.map((k) => [k.code, k.name]));
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+    <ScrollArea label="Indicadores por grupo" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <table className="min-w-full divide-y divide-slate-200 text-xs">
         <thead className="bg-slate-50 text-left font-semibold text-slate-500">
           <tr><th className="px-3 py-2">{keyLabel}</th>{codes.map((c) => <th key={c} className="px-3 py-2">{names.get(c) ?? c}</th>)}</tr>
@@ -119,7 +120,7 @@ function KeyedTable({ rows, codes, keyLabel, labelOf }: { rows: Keyed[]; codes: 
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -334,11 +335,11 @@ export function AnalyticsPage() {
                   </dl>
                   {k.versions.length > 0 && (
                     <table className="mt-3 w-full text-xs">
-                      <thead className="text-left text-slate-500"><tr><th>Versión</th><th>Estado</th><th>Owner</th><th>Parámetros</th><th>Vigencia</th><th /></tr></thead>
+                      <thead className="text-left text-slate-500"><tr><th>Versión</th><th>Estado</th><th>Responsable</th><th>Parámetros</th><th>Vigencia</th><th /></tr></thead>
                       <tbody>
                         {k.versions.map((v) => (
                           <tr key={v.id} className="border-t border-slate-100">
-                            <td>v{v.version_number}</td><td><StatusBadge status={v.status} /></td><td>{v.owner_role}</td>
+                            <td>v{v.version_number}</td><td><StatusBadge status={v.status} /></td><td><Code value={v.owner_role} /></td>
                             <td className="font-mono">{Object.keys(v.parameters).length ? JSON.stringify(v.parameters) : '—'}</td>
                             <td>{v.effective_from ? `${v.effective_from.slice(0, 10)} → ${v.effective_to?.slice(0, 10) ?? 'vigente'}` : '—'}</td>
                             <td>
@@ -354,7 +355,7 @@ export function AnalyticsPage() {
                                   }}>Rechazar</button>
                                 </span>
                               )}
-                              {v.status === 'DRAFT' && v.proposed_by === user?.userId && <span className="text-slate-400">propuesta por usted</span>}
+                              {v.status === 'DRAFT' && v.proposed_by === user?.userId && <span className="text-slate-500">propuesta por usted</span>}
                             </td>
                           </tr>
                         ))}
@@ -364,7 +365,7 @@ export function AnalyticsPage() {
                   {canGovern && !k.unavailableSource && !draft && (
                     proposal?.code === k.code ? (
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        <input placeholder="Owner (rol o área responsable)" value={proposal.ownerRole} onChange={(e) => setProposal({ ...proposal, ownerRole: e.target.value })} className="rounded border px-2 py-1 text-sm" />
+                        <input placeholder="Responsable (rol o área)" value={proposal.ownerRole} onChange={(e) => setProposal({ ...proposal, ownerRole: e.target.value })} className="rounded border px-2 py-1 text-sm" />
                         <input placeholder="Motivo de la propuesta" value={proposal.reason} onChange={(e) => setProposal({ ...proposal, reason: e.target.value })} className="rounded border px-2 py-1 text-sm" />
                         {k.requiresParameters.map((p) => (
                           <input key={p} type="number" placeholder={`${p} (obligatorio)`} value={proposal.params[p] ?? ''}
@@ -399,7 +400,7 @@ export function AnalyticsPage() {
             </button>
           )}
           {lastRecon && (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <ScrollArea label="Resultado de la conciliación" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-left text-slate-500"><tr><th className="px-3 py-2">KPI</th><th>Estado</th><th>Motor</th><th>Consulta directa</th><th>Numerador</th><th>Denominador</th><th>Resultado</th></tr></thead>
                 <tbody>
@@ -414,7 +415,7 @@ export function AnalyticsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <h3 className="mb-2 text-sm font-bold">Últimas conciliaciones</h3>

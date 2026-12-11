@@ -4,6 +4,7 @@ import { apiFetch } from '../../api/client';
 import { ErrorBanner, LoadingState, SuccessBanner } from '../../components/UiPrimitives';
 import { humanize } from '../../i18n/labels';
 import { input, label, Person, primary, ReasonForm, ROOT, secondary, Skill, useSave } from './shared';
+import { ScrollArea } from '../../components/ScrollArea';
 
 const CATEGORIES = ['LANGUAGE', 'CHANNEL', 'PRODUCT', 'TECHNICAL', 'COMPLIANCE', 'FUNCTIONAL'];
 const blank = { code: '', name: '', category: 'FUNCTIONAL', description: '' };
@@ -44,7 +45,7 @@ export function SkillsTab() {
             </div>
           </form>
         ) : <button type="button" className={`${primary} mb-4`} onClick={() => setEditing({ id: null, form: blank })}>Nueva habilidad</button>}
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <ScrollArea label="Habilidades" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500"><tr>{['Habilidad', 'Categoría', 'Personas certificadas', 'Colas que la exigen', 'Acciones'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
@@ -63,7 +64,7 @@ export function SkillsTab() {
             </tbody>
           </table>
           {items.length === 0 && <p className="p-6 text-sm text-slate-600">Aún no hay habilidades en el catálogo.</p>}
-        </div>
+        </ScrollArea>
       </div>
       <PeopleSkills people={people.data?.items ?? []} skills={items.filter((s) => s.is_active)} save={save} busy={busy} />
     </div>

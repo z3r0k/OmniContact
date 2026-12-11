@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../api/client';
-import { ErrorBanner, KpiCard, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { Code, ErrorBanner, KpiCard, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
 import { humanize } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 /**
  * Calidad de las atenciones (Fase 5, GAP-M18-001).
@@ -79,7 +80,7 @@ interface Dashboard {
 }
 
 const EXCEPTION_LABELS: Record<string, string> = {
-  NO_PUBLISHED_SCORECARD: 'Sin scorecard publicado',
+  NO_PUBLISHED_SCORECARD: 'Sin pauta de evaluación publicada',
   NO_EVIDENCE: 'Sin evidencia (audio/transcripción/mensajes)',
   LOW_QUALITY_EVIDENCE: 'Evidencia de baja calidad',
   UNSUPPORTED_LANGUAGE: 'Idioma no soportado',
@@ -180,7 +181,7 @@ function PanelTab() {
           <button key={n} type="button" onClick={() => setDays(n)}
             className={`rounded-md px-2 py-1 ${days === n ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white'}`}>{n} días</button>
         ))}
-        <span className="ml-auto">Motor: {d.engine.rules} · semántico: {d.engine.semantic === 'NONE' ? 'sin motor aprobado' : d.engine.semantic}</span>
+        <span className="ml-auto">Motor: <Code value={d.engine.rules} /> · semántico: {d.engine.semantic === 'NONE' ? 'sin motor aprobado' : d.engine.semantic}</span>
       </div>
       {!c.fullyAccounted && (
         <NoticeBanner title="Cobertura incompleta">
@@ -216,10 +217,10 @@ function PanelTab() {
           <p className="mt-2 text-xs text-slate-500">Un error crítico solo abre una revisión humana; no genera sanciones.</p>
         </Section>
         <Section title="Calibración humano vs evaluador">
-          <SimpleTable head={['Scorecard', 'Última calibración', 'Acuerdo', 'Evaluaciones sin calibrar']}
+          <SimpleTable head={['Pauta de evaluación', 'Última calibración', 'Acuerdo', 'Evaluaciones sin calibrar']}
             rows={d.calibration.map((x) => [`${x.code} v${x.version_number}`, x.last_run_status ? humanize(x.last_run_status) : 'Sin calibrar',
               x.last_agreement_rate === null ? '—' : pct(Number(x.last_agreement_rate)), x.uncalibrated_evaluations])}
-            empty="No hay scorecards publicados" />
+            empty="No hay pautas de evaluación publicadas" />
         </Section>
         <Section title="Apelaciones">
           <SimpleTable head={['Estado', 'Total', 'Días promedio']} rows={d.appeals.map((a) => [humanize(a.status), a.total, a.avg_days_to_resolve ?? '—'])}
@@ -277,7 +278,7 @@ function EvaluationsTable({ origin, onSelect }: { origin: 'OPERATIONAL' | 'SEED_
         <span className="ml-auto text-xs text-slate-500">{q.data?.total ?? 0} evaluaciones</span>
       </div>
       {q.isLoading ? <LoadingState /> : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <ScrollArea label="Evaluaciones" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
               <tr>
@@ -306,7 +307,7 @@ function EvaluationsTable({ origin, onSelect }: { origin: 'OPERATIONAL' | 'SEED_
                   <td className="px-4 py-3"><StatusBadge status={ev.evaluation_status} /></td>
                   <td className="px-4 py-3 text-xs">
                     {humanize(ev.evaluator_type)}
-                    {ev.engine_code && <p className="text-slate-500">{ev.engine_code} {ev.engine_version}</p>}
+                    {ev.engine_code && <p className="text-slate-500"><Code value={ev.engine_code} /> {ev.engine_version}</p>}
                     {ev.calibration_state === 'UNCALIBRATED' && <p className="text-amber-700">Sin calibrar</p>}
                   </td>
                   <td className="px-4 py-3 text-xs">{ev.scorecard_code} v{ev.scorecard_version}</td>
@@ -315,7 +316,7 @@ function EvaluationsTable({ origin, onSelect }: { origin: 'OPERATIONAL' | 'SEED_
             </tbody>
           </table>
           {(q.data?.items ?? []).length === 0 && <p className="p-4 text-sm text-slate-500">No hay evaluaciones.</p>}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );
@@ -402,15 +403,15 @@ function EvaluationDetailView({ id, onBack, canManage, canDispute, userId, onDon
           <StatusBadge status={d.evaluation_status} />
           <span className="font-mono font-bold">{score(d.total_score)}</span>
           {d.critical_fail_triggered && <span className="text-rose-600">Error crítico (requiere revisión humana)</span>}
-          <span className="text-xs text-slate-500">{d.scorecard_code} v{d.scorecard_version} · {d.engine_code} {d.engine_version}
+          <span className="text-xs text-slate-500">{d.scorecard_code} v{d.scorecard_version} · <Code value={d.engine_code} /> {d.engine_version}
             · {new Date(d.evaluated_at).toLocaleString()}</span>
         </div>
         {d.limitations?.length > 0 && <p className="mt-2 text-xs text-amber-700">Limitaciones: {d.limitations.map(humanize).join(', ')}</p>}
         {d.coverage && <p className="mt-1 text-xs text-slate-500">Captura: {humanize(d.coverage.capture_status)}
           {d.coverage.capture_gaps.length > 0 && ` (${d.coverage.capture_gaps.map(humanize).join(', ')})`} · Revisión humana: {humanize(d.coverage.human_review_status)}</p>}
-        <p className="mt-1 break-all text-[11px] text-slate-400">Huella de evidencia: {d.evidence_sha256 ?? '—'}</p>
+        <p className="mt-1 break-all text-[11px] text-slate-500">Huella de evidencia: {d.evidence_sha256 ?? '—'}</p>
       </div>
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <ScrollArea label="Criterios evaluados" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="min-w-full divide-y divide-slate-200 text-xs">
           <thead className="bg-slate-50 text-left font-semibold uppercase text-slate-500">
             <tr><th className="px-3 py-2">Criterio</th><th className="px-3 py-2">Resultado</th><th className="px-3 py-2">Método</th>
@@ -428,7 +429,7 @@ function EvaluationDetailView({ id, onBack, canManage, canDispute, userId, onDon
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
       <Section title="Historial de la interacción (original → final)">
         <SimpleTable head={['Evaluador', 'Estado', 'Puntaje', 'Fecha']} rows={d.history.map((h) => [humanize(h.evaluator_type),
           humanize(h.evaluation_status), score(h.total_score), new Date(h.evaluated_at).toLocaleString()])} />

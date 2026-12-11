@@ -2,8 +2,9 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Lock, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
-import { KpiCard, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { Code, KpiCard, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { humanize } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 /** Fase 7: estado contractual del proveedor (un despliegue activo NO implica proveedor aprobado). */
 const APPROVAL_LABEL: Record<string, string> = {
@@ -99,11 +100,11 @@ export function AdminAuditPage() {
       </div>
 
       {/* Audit Hash Chain Table */}
-      <div className="mb-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <ScrollArea label="Bitácora de auditoría" className="mb-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            Bitácora Inmutable (audit.audit_events)
+            Bitácora inalterable
           </h2>
           <span className="font-mono text-xs text-emerald-700">{chain?.failure_detail}</span>
         </div>
@@ -123,7 +124,7 @@ export function AdminAuditPage() {
                 <td className="px-4 py-2 font-mono font-bold text-indigo-700">#{ev.chain_sequence_no}</td>
                 <td className="px-4 py-2 font-semibold text-slate-900" title={ev.action}>{humanize(ev.action)}</td>
                 <td className="px-4 py-2 font-mono text-slate-600">{ev.resource_type}</td>
-                <td className="px-4 py-2">{ev.actor_type}</td>
+                <td className="px-4 py-2"><Code value={ev.actor_type} /></td>
                 <td className="px-4 py-2 font-mono text-[11px] text-slate-500">
                   {ev.event_hash.slice(0, 20)}...
                 </td>
@@ -131,20 +132,20 @@ export function AdminAuditPage() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
             <Lock className="h-4 w-4 text-amber-600" />
-            Legal Holds & Retención
+            Retenciones legales
           </h2>
           <ul className="space-y-2 text-xs">
             {(adminQuery.data?.legalHolds ?? []).slice(0, 8).map((lh) => (
               <li key={lh.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
                 <div>
                   <p className="font-mono font-bold text-slate-900">{lh.hold_code}</p>
-                  <p className="text-slate-500">{lh.scope_type} • Ref: {lh.legal_matter_ref}</p>
+                  <p className="text-slate-500"><Code value={lh.scope_type} /> • Ref: {lh.legal_matter_ref}</p>
                 </div>
                 <StatusBadge status={lh.is_active ? 'ACTIVE' : 'CLOSED'} />
               </li>
@@ -159,7 +160,7 @@ export function AdminAuditPage() {
               <li key={m.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
                 <div>
                   <p className="font-mono font-bold text-slate-900">{m.model_name}</p>
-                  <p className="text-slate-500">{m.provider_code} • {m.capability_type}</p>
+                  <p className="text-slate-500">{m.provider_code} • <Code value={m.capability_type} /></p>
                   {m.approval_status && (
                     <p className="text-[11px] text-slate-500">{APPROVAL_LABEL[m.approval_status] ?? m.approval_status}</p>
                   )}

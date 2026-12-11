@@ -39,6 +39,8 @@ const messageSchema = z.object({
     language: z.string().min(2).max(20),
     parameters: z.array(z.string().max(1000)).max(20).default([]),
   }).optional(),
+  /** F13-14: sugerencia de IA en la que se basó la persona. Quien envía sigue siendo la persona. */
+  aiInteractionId: z.string().uuid().optional(),
 });
 
 const MESSAGE_PAGE = 100;
@@ -60,10 +62,13 @@ function parseMessageCursor(raw: unknown): MessageCursor {
  */
 async function loadMessagePage(client: PoolClient, conversationId: string, before: MessageCursor | null) {
   const r = await client.query<{ id: string; sent_at_us: string }>(
-    `SELECT id, direction, sender_type, content_type, body_text, sent_at, ai_interaction_id, (extract(epoch FROM sent_at) * 1000000)::bigint::text AS sent_at_us
-       FROM conversation.messages
-      WHERE conversation_id = $1 ${before ? `AND (sent_at, id) < (timestamptz 'epoch' + $3::bigint * interval '1 microsecond', $4::uuid)` : ''}
-      ORDER BY sent_at DESC, id DESC LIMIT $2`,
+    `SELECT m.id, m.direction, m.sender_type, m.content_type, m.body_text, m.sent_at, m.ai_interaction_id,
+            od.status AS delivery_status, CASE WHEN od.status = 'BLOCKED' THEN od.block_reason ELSE od.last_error_code END AS delivery_reason,
+            (extract(epoch FROM m.sent_at) * 1000000)::bigint::text AS sent_at_us
+       FROM conversation.messages m
+       LEFT JOIN channel.outbound_deliveries od ON od.tenant_id = m.tenant_id AND od.message_id = m.id
+      WHERE m.conversation_id = $1 ${before ? `AND (m.sent_at, m.id) < (timestamptz 'epoch' + $3::bigint * interval '1 microsecond', $4::uuid)` : ''}
+      ORDER BY m.sent_at DESC, m.id DESC LIMIT $2`,
     [conversationId, MESSAGE_PAGE + 1, ...(before ?? [])],
   );
   const hasMore = r.rows.length > MESSAGE_PAGE;
@@ -256,7 +261,7 @@ export class ConversationsService {
         const aiInteractions = await client.query(
           `SELECT ai.id, ai.intent, ai.risk_level, ai.automation_level, ai.proposed_action,
                   ai.answer_draft, ai.final_sent_text, ai.groundedness_score, ai.auto_sent,
-                  ai.abstained, ai.human_approval_required, ai.approved_by_user_id, ai.created_at,
+                  ai.abstained, ai.human_approval_required, ai.approved_by_user_id, ai.rejected_by_user_id, ai.created_at,
                   ai.block_reasons, ai.engine_mode, ai.telemetry_status, ai.data_origin, ai.prompt_injection_detected,
                   COALESCE(json_agg(json_build_object(
                     'id', sc.id, 'documentId', sc.document_id, 'documentVersionId', sc.document_version_id,
@@ -336,6 +341,19 @@ export class ConversationsService {
     );
   }
 
+  /** F13-14: la sugerencia debe ser de esta conversación y no estar bloqueada, sin evidencia ni descartada. */
+  private async assertUsableSuggestion(client: PoolClient, conversationId: string, interactionId: string): Promise<void> {
+    const r = await client.query<{ blocked: boolean; rejected: boolean }>(
+      `SELECT (abstained OR prompt_injection_detected OR automation_level::text = 'LEVEL_D_BLOCKED') AS blocked,
+              rejected_by_user_id IS NOT NULL AS rejected
+         FROM ai.ai_interactions WHERE id = $1 AND conversation_id = $2`,
+      [interactionId, conversationId],
+    );
+    if (!r.rows[0]) throw new NotFoundException('La sugerencia no existe en esta conversación');
+    if (r.rows[0].blocked) throw new ConflictException('Esta sugerencia fue bloqueada; redacta una respuesta propia.');
+    if (r.rows[0].rejected) throw new ConflictException('Esta sugerencia fue descartada; redacta una respuesta propia.');
+  }
+
   async sendMessage(user: AuthUser, conversationId: string, body: z.infer<typeof messageSchema>) {
     const result = await this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
@@ -351,11 +369,15 @@ export class ConversationsService {
 
         const direction = body.contentType === 'INTERNAL_NOTE' ? 'INTERNAL' : 'OUTBOUND';
         if (body.template && direction !== 'OUTBOUND') throw new BadRequestException('Una nota interna no lleva plantilla');
+        if (body.aiInteractionId) {
+          if (direction !== 'OUTBOUND') throw new BadRequestException('Una nota interna no se enlaza con una sugerencia');
+          await this.assertUsableSuggestion(client, conversationId, body.aiInteractionId);
+        }
         const inserted = await client.query(
           `INSERT INTO conversation.messages (
              tenant_id, conversation_id, channel_account_id, channel_type, direction,
-             sender_type, sender_user_id, content_type, body_text, body_structured, correlation_id
-           ) VALUES ($1, $2, $3, $4::channel.channel_type, $5::channel.message_direction, 'HUMAN_AGENT', $6, $7, $8, $9::jsonb, $10)
+             sender_type, sender_user_id, content_type, body_text, body_structured, correlation_id, ai_interaction_id
+           ) VALUES ($1, $2, $3, $4::channel.channel_type, $5::channel.message_direction, 'HUMAN_AGENT', $6, $7, $8, $9::jsonb, $10, $11)
            RETURNING id, direction, sender_type, content_type, body_text, sent_at, created_at, created_at::text AS created_at_exact`,
           [
             user.tenantId,
@@ -368,6 +390,7 @@ export class ConversationsService {
             body.bodyText,
             body.template ? JSON.stringify({ template: body.template }) : null,
             user.correlationId,
+            body.aiInteractionId ?? null,
           ],
         );
         // Fase 8: la entrega al cliente es un registro aparte con estado y motivo (nunca se envía si la política bloquea)
@@ -389,7 +412,7 @@ export class ConversationsService {
             user.tenantId,
             user.userId,
             inserted.rows[0].id,
-            JSON.stringify({ conversationId, contentType: body.contentType, direction, deliveryStatus: delivery?.status ?? null, blockReason: delivery?.blockReason ?? null }),
+            JSON.stringify({ conversationId, contentType: body.contentType, direction, deliveryStatus: delivery?.status ?? null, blockReason: delivery?.blockReason ?? null, aiInteractionId: body.aiInteractionId ?? null }),
             user.correlationId,
           ],
         );

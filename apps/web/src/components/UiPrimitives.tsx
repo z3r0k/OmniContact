@@ -115,3 +115,9 @@ export function NoticeBanner({ title, children }: { title: string; children: Rea
     </div>
   );
 }
+
+/** Código del sistema en lenguaje claro; el código original queda en el aviso emergente (F13-19). */
+export function Code({ value, className }: { value: string | null | undefined; className?: string }) {
+  if (!value) return <span className={className}>—</span>;
+  return <span title={value} className={className}>{humanize(value)}</span>;
+}

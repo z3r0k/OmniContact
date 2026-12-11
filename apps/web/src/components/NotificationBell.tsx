@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { ScrollArea } from './ScrollArea';
 
 export interface NotificationItem {
   id: string;
@@ -76,7 +77,7 @@ export function NotificationBell() {
               Marcar todo como leído
             </button>
           </div>
-          <ul className="max-h-96 overflow-y-auto">
+          <ScrollArea label="Lista de avisos" className="max-h-96 overflow-y-auto"><ul>
             {query.isError && <li className="px-4 py-3 text-xs text-rose-700">No se pudieron cargar los avisos.</li>}
             {query.data && query.data.items.length === 0 && <li className="px-4 py-3 text-xs text-slate-500">No tienes avisos.</li>}
             {query.data?.items.map((n) => (
@@ -85,7 +86,7 @@ export function NotificationBell() {
                   <span className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${PRIORITY_DOT[n.priority] ?? 'bg-slate-400'}`} aria-hidden />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-slate-800">{n.message}</p>
-                    <p className="text-[11px] text-slate-500">{new Date(n.createdAt).toLocaleString()}</p>
+                    <p className="text-[11px] text-slate-600">{new Date(n.createdAt).toLocaleString()}</p>
                   </div>
                   {!n.readAt && (
                     <button type="button" onClick={() => markRead.mutate(n.id)} className="text-[11px] font-medium text-indigo-600 hover:underline">
@@ -95,7 +96,7 @@ export function NotificationBell() {
                 </div>
               </li>
             ))}
-          </ul>
+          </ul></ScrollArea>
         </div>
       )}
     </div>

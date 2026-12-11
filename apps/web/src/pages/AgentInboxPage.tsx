@@ -16,7 +16,7 @@ import { ErrorBanner, LoadingState, NoticeBanner, PageHeader, StatusBadge, Succe
 import { useAuth } from '../context/AuthContext';
 import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { AcwPanel, AcwRecord, Contact360Panel, CopilotResult, CopilotSuggestion, Handoff, HandoffPanel } from './agent/DesktopPanels';
-import { MessageThread, ThreadMessage, ThreadPage } from './agent/MessageThread';
+import { deliveryText, MessageThread, ThreadMessage, ThreadPage } from './agent/MessageThread';
 import {
   CHANNEL_OPTIONS,
   CONVERSATION_STATUS_OPTIONS,
@@ -24,6 +24,7 @@ import {
   humanize,
   PRESENCE_OPTIONS,
 } from '../i18n/labels';
+import { ScrollArea } from '../components/ScrollArea';
 
 interface ConversationListItem {
   id: string;
@@ -65,6 +66,8 @@ interface AiInteraction {
   auto_sent: boolean;
   abstained: boolean;
   approved_by_user_id: string | null;
+  final_sent_text?: string | null;
+  rejected_by_user_id?: string | null;
   block_reasons?: string[] | null;
   engine_mode?: string | null;
   telemetry_status?: string | null;
@@ -121,15 +124,21 @@ interface RoutingResult {
 }
 
 const DRAFT_KEY = (id: string) => `omnicontact_draft_${id}`;
+/** F13-14: sugerencia en la que se basa el borrador; se guarda junto a él. */
+const DRAFT_AI_KEY = (id: string) => `omnicontact_draft_ai_${id}`;
 
-function readDraft(id: string | null): string {
-  if (!id) return '';
+function readDraft(key: string | null): string {
+  if (!key) return '';
   try {
-    return sessionStorage.getItem(DRAFT_KEY(id)) ?? '';
+    return sessionStorage.getItem(key) ?? '';
   } catch {
     return '';
   }
 }
+
+const PENDING_DELIVERY = new Set(['QUEUED', 'SENDING']);
+/** Mientras un mensaje recién enviado siga en cola se vuelve a preguntar; después, solo al volver a la ventana. */
+const DELIVERY_WATCH_MS = 120_000;
 
 export function AgentInboxPage() {
   const qc = useQueryClient();
@@ -142,6 +151,7 @@ export function AgentInboxPage() {
   const [slaFilter, setSlaFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [replyAiId, setReplyAiId] = useState('');
   const [copilotQuery, setCopilotQuery] = useState('');
   const [copilotResult, setCopilotResult] = useState<CopilotResult | null>(null);
   const [show360, setShow360] = useState(false);
@@ -179,7 +189,8 @@ export function AgentInboxPage() {
   // El texto no enviado se conserva por conversación (no se pierde si falla el envío o se cambia de chat).
   useEffect(() => {
     if (prevActive.current !== activeId) {
-      setReplyText(readDraft(activeId));
+      setReplyText(readDraft(activeId && DRAFT_KEY(activeId)));
+      setReplyAiId(readDraft(activeId && DRAFT_AI_KEY(activeId)));
       setRouting(null);
       setShowTransfer(false);
       setCopilotResult(null);
@@ -192,15 +203,22 @@ export function AgentInboxPage() {
     try {
       if (replyText) sessionStorage.setItem(DRAFT_KEY(activeId), replyText);
       else sessionStorage.removeItem(DRAFT_KEY(activeId));
+      if (replyText && replyAiId) sessionStorage.setItem(DRAFT_AI_KEY(activeId), replyAiId);
+      else sessionStorage.removeItem(DRAFT_AI_KEY(activeId));
     } catch {
       /* almacenamiento no disponible: se ignora */
     }
-  }, [replyText, activeId]);
+  }, [replyText, replyAiId, activeId]);
 
   const detailQuery = useQuery({
     queryKey: ['conversation-detail', activeId],
     enabled: Boolean(activeId),
     queryFn: () => apiFetch<ConversationDetail>(`/api/v1/conversations/${activeId}`),
+    refetchInterval: (q) => {
+      const waiting = (q.state.data?.messages ?? []).some((m) =>
+        PENDING_DELIVERY.has(m.delivery_status ?? '') && Date.now() - new Date(m.sent_at).getTime() < DELIVERY_WATCH_MS);
+      return waiting ? 5_000 : false;
+    },
   });
 
   const queuesQuery = useQuery({
@@ -266,10 +284,19 @@ export function AgentInboxPage() {
 
   const sendMutation = useMutation({
     mutationFn: (bodyText: string) =>
-      apiFetch(`/api/v1/conversations/${activeId}/messages`, { method: 'POST', body: JSON.stringify({ bodyText, contentType: 'TEXT' }) }),
-    onSuccess: () => {
+      apiFetch<{ delivery: { status: string; blockReason: string | null } | null }>(`/api/v1/conversations/${activeId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ bodyText, contentType: 'TEXT', ...(replyAiId ? { aiInteractionId: replyAiId } : {}) }),
+      }),
+    onSuccess: (data) => {
       setReplyText('');
-      ok('Mensaje registrado en la conversación.');
+      setReplyAiId('');
+      // El servidor dice qué pasó con la entrega: guardar el mensaje no es enviarlo
+      const st = data.delivery?.status;
+      if (st === 'BLOCKED') fail(new Error(`${deliveryText(st, data.delivery?.blockReason).text}. El texto quedó guardado en la conversación.`));
+      else if (st === 'QUEUED') ok('Mensaje en cola de envío. Su estado aparece debajo del mensaje.');
+      else if (st === 'SENT') ok('Mensaje enviado al cliente.');
+      else ok('Mensaje guardado en la conversación.');
       refresh();
     },
     onError: fail,
@@ -339,7 +366,7 @@ export function AgentInboxPage() {
         body: action === 'reject' ? JSON.stringify({ reason: 'El asesor la descartó por no ser adecuada' }) : undefined,
       }),
     onSuccess: (_d, v) => {
-      ok(v.action === 'approve' ? 'Sugerencia aprobada por ti.' : 'Sugerencia descartada; quedó registrado tu criterio.');
+      ok(v.action === 'approve' ? 'Sugerencia aprobada y copiada en tu respuesta. Todavía no se ha enviado.' : 'Sugerencia descartada; quedó registrado tu criterio.');
       refresh();
     },
     onError: fail,
@@ -629,7 +656,10 @@ export function AgentInboxPage() {
                     type="text"
                     aria-label="Respuesta al cliente"
                     value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
+                    onChange={(e) => {
+                      setReplyText(e.target.value);
+                      if (!e.target.value.trim()) setReplyAiId(''); // empieza de cero: ya no se basa en la sugerencia
+                    }}
                     placeholder="Escribe tu respuesta al cliente…"
                     className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
@@ -642,8 +672,14 @@ export function AgentInboxPage() {
                     {sendMutation.isPending ? 'Enviando…' : 'Enviar'}
                   </button>
                 </form>
+                {replyAiId && replyText && (
+                  <p className="px-3 pb-1 text-[11px] text-indigo-800">
+                    Basada en una sugerencia del asistente; quedará registrado con el texto que envíes.{' '}
+                    <button type="button" onClick={() => setReplyAiId('')} className="font-semibold underline">No la usé</button>
+                  </p>
+                )}
                 <p className="px-3 pb-3 text-[11px] text-slate-500">
-                  El mensaje queda registrado en la conversación. La entrega real al cliente requiere el conector oficial del canal (pendiente de contratar).
+                  Debajo de cada mensaje verás si salió, si sigue en cola o por qué no se envió.
                 </p>
               </>
             )}
@@ -689,13 +725,14 @@ export function AgentInboxPage() {
                     disabled={actionsBlocked}
                     onInsert={(text) => {
                       setReplyText(text);
+                      setReplyAiId(copilotResult.interaction?.id ?? '');
                       ok('Texto insertado en tu respuesta. Revísalo y envíalo tú; el asistente no envía nada.');
                     }}
                   />
                 </div>
               )}
 
-              <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto">
+              <ScrollArea label="Sugerencias anteriores del asistente" className="mt-4 max-h-72 space-y-2.5 overflow-y-auto">
                 {(d?.aiInteractions ?? []).slice(0, 3).map((ai) => (
                   <div key={ai.id} className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-2.5 text-xs">
                     <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
@@ -707,13 +744,13 @@ export function AgentInboxPage() {
                     </div>
                     {ai.engine_mode && (
                       <p className="mb-1 text-[10px] text-slate-500">
-                        {ENGINE_LABEL[ai.engine_mode] ?? ai.engine_mode}
+                        {ENGINE_LABEL[ai.engine_mode] ?? humanize(ai.engine_mode)}
                         {ai.telemetry_status === 'UNAVAILABLE' ? ' · consumo no disponible' : ''}
                       </p>
                     )}
                     <p className="text-slate-800">{ai.answer_draft}</p>
                     {(ai.block_reasons ?? []).length > 0 && (ai.abstained || ai.automation_level !== 'LEVEL_B_ASSISTED') && (
-                      <p className="mt-1 text-[10px] text-amber-800">Motivos: {(ai.block_reasons ?? []).join(', ')}</p>
+                      <p className="mt-1 text-[10px] text-amber-800">Motivos: {(ai.block_reasons ?? []).map(humanize).join(', ')}</p>
                     )}
                     {ai.citations.length > 0 ? (
                       <div className="mt-2 rounded bg-white p-2 text-[11px] text-slate-600">
@@ -725,22 +762,27 @@ export function AgentInboxPage() {
                     ) : (
                       <p className="mt-2 text-[11px] text-amber-800">Sin fuente que la respalde: no la uses como respuesta.</p>
                     )}
-                    {!ai.abstained && ai.automation_level === 'LEVEL_B_ASSISTED' && !ai.auto_sent && !ai.approved_by_user_id && (
+                    {ai.final_sent_text && !ai.auto_sent && <p className="mt-1 text-[11px] font-semibold text-emerald-800">Usada en un mensaje enviado</p>}
+                    {!ai.abstained && ai.automation_level === 'LEVEL_B_ASSISTED' && !ai.auto_sent && !ai.final_sent_text && !ai.rejected_by_user_id && (
                       <div className="mt-2 flex gap-1.5">
                         <button type="button" onClick={() => {
                           setReplyText(ai.answer_draft);
-                          reviewMutation.mutate({ id: ai.id, action: 'approve' });
+                          setReplyAiId(ai.id);
+                          if (!ai.approved_by_user_id) reviewMutation.mutate({ id: ai.id, action: 'approve' });
                         }} className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-emerald-800">
                           <ThumbsUp className="h-3 w-3" aria-hidden="true" /> Usar respuesta
                         </button>
-                        <button type="button" onClick={() => reviewMutation.mutate({ id: ai.id, action: 'reject' })} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700">
+                        <button type="button" onClick={() => {
+                          if (replyAiId === ai.id) setReplyAiId('');
+                          reviewMutation.mutate({ id: ai.id, action: 'reject' });
+                        }} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700">
                           <ThumbsDown className="h-3 w-3" aria-hidden="true" /> Descartar
                         </button>
                       </div>
                     )}
                   </div>
                 ))}
-              </div>
+              </ScrollArea>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4">
