@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DatabaseService } from '../src/database/database.service';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens } from './helpers/auth';
 import { createGenericSandboxAccount } from './helpers/channels';
@@ -52,9 +53,11 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     const res = await request(app.getHttpServer()).get('/api/v1/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
-    expect(res.body.database.extensions).toEqual(
-      expect.arrayContaining(['citext', 'pg_trgm', 'pgcrypto', 'vector']),
-    );
+    // F13-12: la salud pública no describe el servidor; el detalle solo va al registro de arranque
+    expect(Object.keys(res.body).sort()).toEqual(['status', 'timestamp']);
+    const server = await app.get(DatabaseService).describeServer();
+    expect(server.version).toMatch(/^PostgreSQL 18/);
+    expect(server.extensions).toEqual(expect.arrayContaining(['citext', 'pg_trgm', 'pgcrypto', 'vector']));
 
     const tenants = await request(app.getHttpServer()).get('/api/v1/auth/tenants');
     expect(tenants.status).toBe(200);

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorBanner, KpiCard, StatusBadge } from '../components/UiPrimitives';
 import { AuthProvider } from '../context/AuthContext';
+import { homePath } from '../components/navigation';
 import { AppRoutes } from '../App';
 import { setStoredSession } from '../api/client';
 import { explainRoutingReason, humanize } from '../i18n/labels';
@@ -126,6 +127,28 @@ describe('OmniContact Web — Pruebas QA & Funcionales UI', () => {
     expect(humanize('WEB_CHAT')).toBe('Chat web');
     expect(humanize('ALGO_NO_CATALOGADO')).toBe('Algo no catalogado');
     expect(explainRoutingReason('FALTA_SKILL_CERTIFICADA(1)')).toMatch(/habilidad certificada/);
+  });
+
+  it('cada persona llega a la primera pantalla que puede ver: el auditor, a Auditoría y sin pedir conversaciones', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { calls.push(String(url)); return { ok: true, status: 200, json: async () => ({ items: [], total: 0 }) }; }));
+    const person = (permissions: string[]) => ({ permissions }) as never;
+    expect(homePath(person(['audit.events.read']))).toBe('/workspace/admin/audit');
+    expect(homePath(person(['conversation.inbox.handle']))).toBe('/workspace/agent/inbox');
+    expect(homePath(null)).toBe('/workspace/agent/inbox');
+    setStoredSession('token-de-prueba', {
+      userId: 'u9', tenantId: 't1', tenantSlug: 'acme-fin-co', tenantName: 'Acme', email: 'auditor@acme.co',
+      fullName: 'Auditor Prueba', roles: ['AUDITOR'], timezone: 'America/Bogota', permissions: ['audit.events.read'],
+    } as never);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AuthProvider><MemoryRouter initialEntries={['/']}><AppRoutes /></MemoryRouter></AuthProvider>
+      </QueryClientProvider>,
+    );
+    const link = await screen.findByRole('link', { name: /Auditoría y seguridad/i });
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(calls.filter((u) => u.includes('/conversations'))).toEqual([]);
+    vi.unstubAllGlobals();
   });
 
   it('el menú solo muestra opciones permitidas: un asesor no ve Administración ni Auditoría', async () => {

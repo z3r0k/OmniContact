@@ -109,6 +109,8 @@ services:
       - ./database/scripts/40_outbox_traceparent.sql:/docker-entrypoint-initdb.d/29_outbox_traceparent.sql:ro
       # F13-07 y F13-08: respuesta PQRS revisada y enviada con estado real; administración de colas, skills y políticas
       - ./database/scripts/41_case_responses_and_routing_admin.sql:/docker-entrypoint-initdb.d/30_case_responses_and_routing_admin.sql:ro
+      # Go-Live F13-09 y F13-10: mínimo privilegio sobre cuentas, organizaciones y catálogos comunes
+      - ./database/scripts/42_least_privilege_identity_and_catalogs.sql:/docker-entrypoint-initdb.d/31_least_privilege_identity_and_catalogs.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s

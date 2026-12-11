@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { homePath } from './components/navigation';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminAuditPage } from './pages/AdminAuditPage';
@@ -34,6 +35,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function Home() {
+  const { user } = useAuth();
+  return <Navigate to={homePath(user)} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -62,9 +68,9 @@ export function AppRoutes() {
         <Route path="admin/channels" element={<AdminChannelsPage />} />
         <Route path="admin/routing" element={<RoutingAdminPage />} />
         <Route path="admin/audit" element={<AdminAuditPage />} />
-        <Route index element={<Navigate to="agent/inbox" replace />} />
+        <Route index element={<Home />} />
       </Route>
-      <Route path="*" element={<Navigate to="/workspace/agent/inbox" replace />} />
+      <Route path="*" element={<Navigate to="/workspace" replace />} />
     </Routes>
   );
 }

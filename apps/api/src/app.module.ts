@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Module } from '@nestjs/common';
+import { Controller, Get, Inject, Module, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './database/database.module';
@@ -31,16 +31,15 @@ export class HealthController {
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Verifica conectividad en vivo con PostgreSQL 18 y extensiones requeridas' })
+  @ApiOperation({ summary: 'Estado del servicio: 200 si atiende, 503 si no' })
   async health() {
-    const dbInfo = await this.db.checkHealth();
-    return {
-      status: 'ok',
-      service: 'omnicontact-api',
-      version: '2.0.0',
-      database: dbInfo,
-      timestamp: new Date().toISOString(),
-    };
+    // Pública y sin sesión: solo el estado. El detalle del servidor queda en el registro de arranque (F13-12).
+    try {
+      await this.db.ping();
+    } catch {
+      throw new ServiceUnavailableException('Servicio no disponible temporalmente');
+    }
+    return { status: 'ok', timestamp: new Date().toISOString() };
   }
 }
 

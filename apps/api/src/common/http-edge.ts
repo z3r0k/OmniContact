@@ -30,6 +30,18 @@ export function parseTrustProxy(raw: string | undefined): boolean | number | str
   return list;
 }
 
+/**
+ * Tamaño máximo de un cuerpo JSON, igual que el de nginx (client_max_body_size, 1 MB por defecto). Con los
+ * 100 KB por defecto de Express, un aviso grande y legítimo de un proveedor pasaba nginx y moría aquí (F13-18).
+ */
+export const JSON_BODY_LIMIT = '1mb';
+
+/** Contrato público de la API (F13-12): en producción solo con API_DOCS_ENABLED=true; fuera de ella, salvo `false`. */
+export function apiDocsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.API_DOCS_ENABLED?.trim().toLowerCase();
+  return env.NODE_ENV === 'production' ? v === 'true' : v !== 'false';
+}
+
 /** Orígenes de la aplicación interna (escritorio). Nunca '*': se usan con credenciales. */
 export const appOrigins = (): string[] =>
   (process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://localhost:4173').split(',').map((s) => s.trim()).filter(Boolean);

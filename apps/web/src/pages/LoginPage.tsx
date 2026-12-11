@@ -81,7 +81,7 @@ export function LoginPage() {
     try {
       const result = await login(email.trim(), password, tenantSlug);
       setCode('');
-      if (result.kind === 'done') navigate('/workspace/agent/inbox');
+      if (result.kind === 'done') navigate('/workspace');
       else if (result.kind === 'mfa') setStep({ name: 'mfa', challengeToken: result.challengeToken });
       else {
         const enrollment = await startEnrollment(result.enrollmentToken);
@@ -101,7 +101,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await verifyMfa(step.challengeToken, code.trim());
-      navigate('/workspace/agent/inbox');
+      navigate('/workspace');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No fue posible verificar el código.');
     } finally {
@@ -239,7 +239,7 @@ export function LoginPage() {
                 className={primaryBtn}
                 onClick={() => {
                   activateSession(step.session);
-                  navigate('/workspace/agent/inbox');
+                  navigate('/workspace');
                 }}
               >
                 Ya los guardé, continuar

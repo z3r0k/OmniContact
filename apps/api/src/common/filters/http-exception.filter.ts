@@ -11,6 +11,15 @@ import { Request, Response } from 'express';
 /** Códigos SQLSTATE cuyo mensaje es una regla de negocio redactada por nosotros y puede mostrarse al usuario. */
 const BUSINESS_SQLSTATES = new Set(['42501', '22023', '55000', 'P0001']);
 
+/** Rechazos del lector de cuerpos de Express (http-errors): llegan como Error corriente con su código 4xx. */
+const BODY_ERRORS: Record<string, { status: number; title: string; detail: string }> = {
+  'entity.too.large': { status: 413, title: 'PayloadTooLarge', detail: 'La petición supera el tamaño máximo permitido.' },
+  'charset.unsupported': { status: 415, title: 'UnsupportedMediaType', detail: 'Juego de caracteres no admitido: usa UTF-8.' },
+  'encoding.unsupported': { status: 415, title: 'UnsupportedMediaType', detail: 'Compresión de la petición no admitida.' },
+  'request.size.invalid': { status: 400, title: 'BadRequest', detail: 'El tamaño de la petición no coincide con el declarado.' },
+  'request.aborted': { status: 400, title: 'BadRequest', detail: 'La petición se interrumpió antes de completarse.' },
+};
+
 interface PgError {
   code?: string;
   message?: string;
@@ -65,6 +74,20 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    const body = exception instanceof Error ? BODY_ERRORS[(exception as Error & { type?: string }).type ?? ''] : undefined;
+    if (body) {
+      res.status(body.status).json({
+        type: `https://omnicontact.dev/errors/http-${body.status}`,
+        title: body.title,
+        status: body.status,
+        detail: body.detail,
+        instance: req.url,
+        correlationId,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
     const pgErr = exception as PgError;
     if (pgErr?.code) {
       const mapped = this.mapPgError(pgErr);
@@ -110,6 +133,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         return 'Los datos enviados no cumplen las reglas de validación.';
       case '22P02':
         return 'Formato de dato inválido (revisa identificadores y valores).';
+      case '22021':
+      case '22P05':
+        return 'El texto contiene caracteres no admitidos (por ejemplo, el carácter nulo).';
+      case '22003':
+        return 'Un número está fuera del rango permitido.';
       default:
         return 'No fue posible completar la operación en la base de datos.';
     }
@@ -130,6 +158,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       case '23503':
       case '23514':
         return { status: HttpStatus.BAD_REQUEST, title: 'DataIntegrityError' };
+      // Carácter nulo: 22021 en texto, 22P05 en JSON
+      case '22021':
+      case '22P05':
+        return { status: HttpStatus.BAD_REQUEST, title: 'InvalidCharacter' };
+      case '22003':
+        return { status: HttpStatus.BAD_REQUEST, title: 'NumberOutOfRange' };
       default:
         return { status: HttpStatus.INTERNAL_SERVER_ERROR, title: 'DatabaseError' };
     }

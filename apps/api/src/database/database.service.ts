@@ -152,7 +152,13 @@ export class DatabaseService implements OnModuleDestroy {
     this.sessionCache.clear();
   }
 
-  async checkHealth(): Promise<{ version: string; extensions: string[]; database: string }> {
+  /** Comprobación mínima para la salud pública. */
+  async ping(): Promise<void> {
+    await this.appPool.query('SELECT 1');
+  }
+
+  /** Detalle del servidor para el registro interno de arranque; no se expone por HTTP. */
+  async describeServer(): Promise<{ version: string; extensions: string[]; database: string }> {
     const ver = await this.appPool.query<{ version: string; db: string }>(
       'SELECT version(), current_database() AS db',
     );

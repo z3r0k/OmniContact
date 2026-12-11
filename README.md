@@ -43,8 +43,8 @@ npm run dev:web
 ```
 
 - **Frontend:** http://localhost:5173
-- **Swagger / OpenAPI:** http://localhost:3001/api/docs
-- **Health Check:** http://localhost:3001/api/v1/health
+- **Swagger / OpenAPI:** http://localhost:3001/api/docs (apagado en producción salvo `API_DOCS_ENABLED=true`)
+- **Health Check:** http://localhost:3001/api/v1/health (200 u 503; la versión de PostgreSQL y las extensiones salen en el registro de arranque)
 
 ## 4. Compilación y Pruebas QA / Funcionales
 

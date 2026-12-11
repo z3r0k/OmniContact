@@ -3,6 +3,7 @@ import './load-env';
 import { shutdownTelemetry } from './observability/otel';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { randomUUID } from 'crypto';
@@ -11,12 +12,13 @@ import { getRPCMetadata } from '@opentelemetry/core';
 import { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
-import { httpCors, parseTrustProxy } from './common/http-edge';
+import { apiDocsEnabled, httpCors, JSON_BODY_LIMIT, parseTrustProxy } from './common/http-edge';
 import { CorrelationInterceptor } from './common/interceptors/correlation.interceptor';
+import { DatabaseService } from './database/database.service';
 
 
 export async function createConfiguredApp() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log'],
     rawBody: true, // necesario para verificar la firma HMAC de los webhooks
   });
@@ -39,9 +41,13 @@ export async function createConfiguredApp() {
     next();
   });
 
+  // Después del correlation ID, para que un cuerpo rechazado también lo lleve
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
+
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(new CorrelationInterceptor());
 
+  if (!apiDocsEnabled()) return app;
   const swaggerConfig = new DocumentBuilder()
     .setTitle('OmniContact AI Contact Center API')
     .setDescription(
@@ -61,7 +67,12 @@ async function bootstrap() {
   const app = await createConfiguredApp();
   const port = Number(process.env.API_PORT ?? 3001);
   await app.listen(port);
-  console.log(`OmniContact API lista en http://localhost:${port} (Swagger: http://localhost:${port}/api/docs)`);
+  console.log(`OmniContact API lista en http://localhost:${port}${apiDocsEnabled() ? ` (Swagger: http://localhost:${port}/api/docs)` : ''}`);
+  // La versión y las extensiones solo se registran aquí: la salud pública no las revela (F13-12)
+  void app.get(DatabaseService).describeServer().then(
+    (d) => console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'info', component: 'api', event: 'api.database', ...d })),
+    () => console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', component: 'api', event: 'api.database_unavailable' })),
+  );
   // Fase 12: apagado ordenado (despliegue rolling / docker stop): deja de aceptar peticiones,
   // cierra pools y conexiones, vacía la telemetría y termina con código 0.
   let stopping = false;
