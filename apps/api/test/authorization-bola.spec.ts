@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 1 — Pruebas negativas de autorización en servidor (RBAC), BOLA/IDOR entre
@@ -27,6 +28,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /webhooks/whatsapp/:channelAccountId',
   // Fase 8 (Brevo): estados de correo; Brevo no firma el cuerpo, se exige token compartido en cabecera personalizada
   'POST /webhooks/brevo/:channelAccountId',
+  // F13-21: «olvidé mi contraseña» (respuesta genérica, límite por IP) y elegir contraseña con el enlace de un solo uso (el enlace es la credencial)
+  'POST /api/v1/auth/password/forgot',
+  'POST /api/v1/auth/password/setup',
   // Fase 8: widget de chat web. Crear sesión exige origen permitido + aviso de IA y consentimiento aceptados;
   // el resto se autentica con el token opaco de la sesión (solo su hash en la base) y el mismo origen.
   'POST /webchat/v1/sessions',
@@ -142,7 +146,7 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
       ['get', '/api/v1/audit/rls-check'],
       ['get', '/api/v1/admin/overview'],
       ['get', '/api/v1/admin/users'],
-      ['post', '/api/v1/admin/users', { email: 'x@acmefin.co', fullName: 'X', password: 'Clave2026!!' }],
+      ['post', '/api/v1/admin/users', { email: 'x@acmefin.co', fullName: 'X' }],
       ['put', `/api/v1/admin/users/${acme.user}/roles`, { roleIds: [] }],
       ['patch', `/api/v1/admin/users/${acme.user}/status`, { membershipStatus: 'SUSPENDED' }],
       ['post', `/api/v1/admin/users/${acme.user}/mfa/reset`, { reason: 'intento de asesor sin permiso' }],
@@ -234,10 +238,10 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
 
   it('AUTHZ-06: con una identidad compartida por dos organizaciones, lo que hace Nova solo afecta su membresía en Nova', async () => {
     const email = `compartida.${Date.now().toString().slice(-7)}@novahealth.mx`;
-    const pwd = 'ClaveCompartida2026!';
-    const created = await call('post', '/api/v1/admin/users', t.novaAdmin, { email, fullName: 'Identidad compartida', password: pwd });
+    const pwd = 'ClaveDeDosOrgs2026!';
+    const created = await createUserWithPassword(http(), t.novaAdmin, { email, fullName: 'Identidad compartida' }, pwd);
     expect(created.status).toBe(201);
-    const linked = await call('post', '/api/v1/admin/users', t.acmeAdmin, { email, fullName: 'Identidad compartida', password: 'OtraClave2026!' });
+    const linked = await call('post', '/api/v1/admin/users', t.acmeAdmin, { email, fullName: 'Identidad compartida' });
     expect(linked.body.linkedExistingIdentity).toBe(true);
     const userId = created.body.id as string;
 
@@ -254,7 +258,7 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
   it('AUTHZ-07 (GAP-M02-005): un usuario sin roles no recibe ningún rol ni permiso implícito', async () => {
     const email = `sin.rol.${Date.now().toString().slice(-7)}@acmefin.co`;
     const pwd = 'ClaveSinRol2026!';
-    expect((await call('post', '/api/v1/admin/users', t.acmeAdmin, { email, fullName: 'Sin rol', password: pwd, roleIds: [] })).status).toBe(201);
+    expect((await createUserWithPassword(http(), t.acmeAdmin, { email, fullName: 'Sin rol', roleIds: [] }, pwd)).status).toBe(201);
     const res = await login(http(), email, 'acme-fin-co', pwd);
     expect(res.status).toBe(201);
     expect(res.body.user.roles).toEqual([]);
@@ -268,8 +272,8 @@ describe('Fase 1 — Autorización en servidor, BOLA e IDOR', () => {
     const roles = (await call('get', '/api/v1/admin/roles', t.acmeAdmin)).body.items as Array<{ id: string; code: string }>;
     const agentRole = roles.find((r) => r.code === 'AGENT')!;
     const email = `asesor.alcance.${run}@acmefin.co`;
-    const pwd = 'ClaveAlcance2026!';
-    const created = await call('post', '/api/v1/admin/users', t.acmeAdmin, { email, fullName: 'Asesora alcance D-2', password: pwd, roleIds: [agentRole.id] });
+    const pwd = 'ClaveDeAmbito2026!';
+    const created = await createUserWithPassword(http(), t.acmeAdmin, { email, fullName: 'Asesora alcance D-2', roleIds: [agentRole.id] }, pwd);
     expect(created.status).toBe(201);
     const agentId = created.body.id as string;
     const tok = (await login(http(), email, 'acme-fin-co', pwd)).body.accessToken as string;

@@ -7,6 +7,7 @@ import { JWT_SECRET } from '../src/auth/auth.guard';
 import { DatabaseService } from '../src/database/database.service';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 1 — GAP-M27-002 / GAP-M15-001 en tiempo real.
@@ -160,7 +161,7 @@ describe('Fase 1 — WebSocket autenticado y autorizado por evento', () => {
     const roles = await request(http()).get('/api/v1/admin/roles').set(bearer(t.acmeAdmin));
     const adminRole = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === 'TENANT_ADMIN')!;
     const email = `admin.ws.${run}@acmefin.co`;
-    await request(http()).post('/api/v1/admin/users').set(bearer(t.acmeAdmin)).send({ email, fullName: 'Admin WS', password: 'ClaveSegura2026!', roleIds: [adminRole.id] });
+    await createUserWithPassword(http(), t.acmeAdmin, { email, fullName: 'Admin WS', roleIds: [adminRole.id] }, 'ClaveSegura2026!');
     const enrollment = await login(http(), email, 'acme-fin-co', 'ClaveSegura2026!');
     expect(enrollment.status).toBe(202);
     await expect(connect({ token: enrollment.body.enrollmentToken })).rejects.toThrow('rejected');
@@ -243,7 +244,7 @@ describe('Fase 1 — WebSocket autenticado y autorizado por evento', () => {
     const roles = await request(http()).get('/api/v1/admin/roles').set(bearer(t.acmeAdmin));
     const agentRole = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === 'AGENT')!;
     const email = `agente.ws.${run}@acmefin.co`;
-    const created = await request(http()).post('/api/v1/admin/users').set(bearer(t.acmeAdmin)).send({ email, fullName: 'Agente WS', password: 'ClaveSegura2026!', roleIds: [agentRole.id] });
+    const created = await createUserWithPassword(http(), t.acmeAdmin, { email, fullName: 'Agente WS', roleIds: [agentRole.id] }, 'ClaveSegura2026!');
     const other = (await login(http(), email, 'acme-fin-co', 'ClaveSegura2026!')).body.accessToken as string;
     const presence = await request(http()).post('/api/v1/workforce/presence').set(bearer(other)).send({ presenceState: 'AVAILABLE' });
     expect([200, 201]).toContain(presence.status);
@@ -281,7 +282,7 @@ describe('Fase 1 — WebSocket autenticado y autorizado por evento', () => {
     const roles = await request(http()).get('/api/v1/admin/roles').set(bearer(t.acmeAdmin));
     const byCode = Object.fromEntries((roles.body.items as Array<{ id: string; code: string }>).map((r) => [r.code, r.id]));
     const email = `suspendido.ws.${run}@acmefin.co`;
-    const created = await request(http()).post('/api/v1/admin/users').set(bearer(t.acmeAdmin)).send({ email, fullName: 'Suspendido WS', password: 'ClaveSegura2026!', roleIds: [byCode.AGENT] });
+    const created = await createUserWithPassword(http(), t.acmeAdmin, { email, fullName: 'Suspendido WS', roleIds: [byCode.AGENT] }, 'ClaveSegura2026!');
     const token = (await login(http(), email, 'acme-fin-co', 'ClaveSegura2026!')).body.accessToken as string;
 
     const first = await connect({ token });

@@ -6,7 +6,11 @@ import { DatabaseService } from '../src/database/database.service';
 import { SlaMonitor } from '../src/messaging/sla-monitor';
 import { WorkerDb } from '../src/messaging/worker-db';
 import { createConfiguredApp } from '../src/main';
-import { adminTokens, freshTotp, login, loginFull, PASSWORD } from './helpers/auth';
+import { adminTokens, freshTotp, login, loginFull } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
+
+/** F13-21: la clave demo publicada ya no vale para cuentas nuevas; esta es solo de prueba. */
+const NEW_USER_PASSWORD = 'ClaveDePrueba2026!';
 
 /**
  * Fase 4 — PQRS: calendarios hábiles, SLA versionado, pausas, alertas idempotentes y evidencia.
@@ -115,10 +119,10 @@ describe('Fase 4 — PQRS, calendarios hábiles y SLA (API, worker y base reales
     const roles = await api(admin).get('/api/v1/admin/roles');
     const supRole = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === 'SUPERVISOR')!;
     const email = `f4.supervision.${run.toLowerCase()}.${Date.now()}@acmefin.co`;
-    const created = await api(admin).post('/api/v1/admin/users', { email, fullName: 'Supervisión sintética F4', password: PASSWORD, roleIds: [supRole.id] });
+    const created = await createUserWithPassword(http(), admin, { email, fullName: 'Supervisión sintética F4', roleIds: [supRole.id] }, NEW_USER_PASSWORD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     supId = created.body.id;
-    const first = await login(http(), email, 'acme-fin-co', PASSWORD);
+    const first = await login(http(), email, 'acme-fin-co', NEW_USER_PASSWORD);
     expect(first.status).toBe(201);
     const start = await api(first.body.accessToken).post('/api/v1/auth/mfa/enrollment');
     expect(start.status).toBe(201);

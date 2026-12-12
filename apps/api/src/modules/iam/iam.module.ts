@@ -10,6 +10,7 @@ import {
   Module,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -21,6 +22,7 @@ import { z } from 'zod';
 import { JwtAuthGuard } from '../../auth/auth.guard';
 import { AuthUser, CurrentUser, RequireMfa, RequireRoles } from '../../auth/auth.types';
 import { MfaService } from '../../auth/mfa.service';
+import { PasswordService } from '../../auth/password.service';
 import { PERMISSIONS, RequirePermissions } from '../../auth/permissions';
 import { DatabaseService } from '../../database/database.service';
 import { enqueueDomainEvent } from '../../messaging/domain-events';
@@ -31,13 +33,16 @@ import { assertNoPermissionConflict, defaultPermissionsFor, loadRoles, permissio
 const createUserSchema = z.object({
   email: z.string().email('Correo electrónico inválido'),
   fullName: z.string().min(2, 'Nombre completo requerido'),
-  password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
   employeeCode: z.string().min(2).optional(),
   jobTitle: z.string().min(2).optional(),
   // Obsoleto (Fase 1): el MFA ya no es una casilla del administrador; lo activa el usuario enrolando un factor.
   mfaEnabled: z.boolean().optional(),
   /** D-4: una persona tiene un solo rol. Se acepta arreglo por compatibilidad; más de un rol → 409. */
   roleIds: z.array(z.string().uuid()).default([]),
+});
+
+const resetPasswordSchema = z.object({
+  reason: z.string().trim().min(10, 'Indica el motivo (mínimo 10 caracteres)').max(500),
 });
 
 const assignRolesSchema = z.object({
@@ -73,6 +78,7 @@ export class IamService {
     @Inject(DatabaseService) private readonly db: DatabaseService,
     @Inject(MfaService) private readonly mfa: MfaService,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
+    @Inject(PasswordService) private readonly passwords: PasswordService,
   ) {}
 
   /**
@@ -149,8 +155,19 @@ export class IamService {
           params,
         );
 
+        const pw = await this.passwords.statusByUser(user.tenantId);
         return {
-          items: rowsRes.rows,
+          items: rowsRes.rows.map((r: { id: string }) => {
+            const s = pw.get(r.id);
+            return {
+              ...r,
+              has_password: s?.has_password ?? true,
+              password_changed_at: s?.password_changed_at ?? null,
+              pending_password: s?.pending_purpose
+                ? { purpose: s.pending_purpose, expiresAt: s.pending_expires_at, delivery: s.pending_delivery, deliveryStatus: s.pending_delivery_status }
+                : null,
+            };
+          }),
           total: Number(totalRes.rows[0]?.total ?? 0),
           limit: safeLimit,
           offset: safeOffset,
@@ -160,6 +177,28 @@ export class IamService {
   }
 
   async createUser(user: AuthUser, body: z.infer<typeof createUserSchema>) {
+    const created = await this.createMembership(user, body);
+    if (created.linkedExistingIdentity) return created;
+    // La persona elige su contraseña con un enlace de un solo uso (F13-21). Se emite tras confirmar el alta.
+    const activation = await this.passwords.issueByAdmin(user, { userId: created.id, email: created.email, fullName: created.fullName }, 'ACTIVATION');
+    return { ...created, activation };
+  }
+
+  /** Restablece la contraseña de otra persona: la anula, cierra sus sesiones y emite un enlace nuevo. */
+  async resetUserPassword(user: AuthUser, targetUserId: string, reason: string) {
+    const target = await this.db.withTenantTx(
+      { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
+      async (client) => (await client.query<{ id: string; email: string; full_name: string }>(
+        `SELECT u.id, u.email::text AS email, u.full_name FROM iam.user_tenant_memberships m JOIN iam.users u ON u.id = m.user_id
+          WHERE m.user_id = $1`, [targetUserId])).rows[0],
+    );
+    if (!target) throw new NotFoundException(`Usuario ${targetUserId} no pertenece a este tenant`);
+    const result = await this.passwords.issueByAdmin(user, { userId: target.id, email: target.email, fullName: target.full_name }, 'ADMIN_RESET', reason);
+    await this.realtime.emitSecurityAlert(user.tenantId, { type: 'PASSWORD_RESET_BY_ADMIN', targetUserId, actorId: user.userId });
+    return { userId: targetUserId, ...result };
+  }
+
+  private async createMembership(user: AuthUser, body: z.infer<typeof createUserSchema>) {
     return this.db.withTenantTx(
       { tenantId: user.tenantId, actorId: user.userId, correlationId: user.correlationId },
       async (client) => {
@@ -181,9 +220,9 @@ export class IamService {
         } else {
           const created = await client.query<{ id: string }>(
             `INSERT INTO iam.users (email, full_name, password_hash, locale, timezone, mfa_enabled, is_active)
-             VALUES ($1, $2, crypt($3, gen_salt('bf', 10)), 'es-CO', $4, false, true)
+             VALUES ($1, $2, NULL, 'es-CO', $3, false, true)
              RETURNING id`,
-            [body.email.trim(), body.fullName.trim(), body.password, user.timezone ?? 'UTC'],
+            [body.email.trim(), body.fullName.trim(), user.timezone ?? 'UTC'],
           );
           targetUserId = created.rows[0].id;
         }
@@ -570,6 +609,9 @@ export class IamController {
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({ summary: 'Crea un usuario (contraseña bcrypt), su membresía y roles iniciales (Solo TENANT_ADMIN)' })
   createUser(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    if (body && typeof body === 'object' && 'password' in body) {
+      throw new BadRequestException({ message: 'La contraseña la elige la persona con el enlace de activación; no se envía al crear la cuenta.', code: 'PASSWORD_SET_BY_USER' });
+    }
     const parsed = createUserSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
     return this.service.createUser(user, parsed.data);
@@ -602,6 +644,16 @@ export class IamController {
     const parsed = resetMfaSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
     return this.service.resetUserMfa(user, userId, parsed.data.reason);
+  }
+
+  @Post('users/:userId/password/reset')
+  @RequirePermissions(PERMISSIONS.IAM_USERS_MANAGE)
+  @RequireMfa()
+  @ApiOperation({ summary: 'Restablece la contraseña de otra persona: la anula, cierra sus sesiones y le envía un enlace (motivo obligatorio)' })
+  resetUserPassword(@CurrentUser() user: AuthUser, @Param('userId', new ParseUUIDPipe()) userId: string, @Body() body: unknown) {
+    const parsed = resetPasswordSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => i.message).join(', '));
+    return this.service.resetUserPassword(user, userId, parsed.data.reason);
   }
 
   @Get('roles')

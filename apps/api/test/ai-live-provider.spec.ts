@@ -3,6 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens, freshTotp, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 7 — Prueba EN VIVO contra un proveedor LLM real (opcional, desactivada por defecto).
@@ -41,8 +42,8 @@ describe.skipIf(!LIVE)('Fase 7 — proveedor LLM real en modo sandbox (datos sin
     const sfx = Date.now().toString().slice(-7);
     const role = await api(tokens.acmeAdmin).post('/api/v1/admin/roles', { code: `AI_APROB_LIVE_${sfx}`, name: 'Aprobador IA (prueba en vivo)', permissionIds: [permId] });
     const email = `aprobador.live.${sfx}@acmefin.co`;
-    await api(tokens.acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Aprobador en vivo', password: 'AprobadorIA2026!', roleIds: [role.body.id] });
-    const first = await login(app.getHttpServer(), email, 'acme-fin-co', 'AprobadorIA2026!');
+    await createUserWithPassword(app.getHttpServer(), tokens.acmeAdmin, { email, fullName: 'Aprobador en vivo', roleIds: [role.body.id] }, 'ClaveSegura2026!');
+    const first = await login(app.getHttpServer(), email, 'acme-fin-co', 'ClaveSegura2026!');
     const start = await api(first.body.enrollmentToken).post('/api/v1/auth/mfa/enrollment');
     const confirm = await api(first.body.enrollmentToken).post('/api/v1/auth/mfa/enrollment/confirm', { code: await freshTotp(start.body.secret) });
     tokens.approver = confirm.body.accessToken;

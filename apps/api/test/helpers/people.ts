@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { bearer, login } from './login';
+import { createUserWithPassword } from './users';
 
 type HttpServer = Parameters<typeof request>[0];
 const PWD = 'ClaveSegura2026!';
@@ -26,7 +27,7 @@ export async function newPerson(server: HttpServer, adminToken: string, org: { s
     roleId = created.body.id;
   }
   const email = `${label}@${org.domain}`;
-  const u = await post('/api/v1/admin/users', { email, fullName: `Sintético ${label}`, password: PWD, roleIds: [roleId] });
+  const u = await createUserWithPassword(server, adminToken, { email, fullName: `Sintético ${label}`, roleIds: [roleId] }, PWD);
   if (u.status !== 201) throw new Error(`Usuario: ${u.status} ${JSON.stringify(u.body)}`);
   const s = await login(server, email, org.slug, PWD);
   if (s.status !== 201) throw new Error(`Ingreso: ${s.status} ${JSON.stringify(s.body)}`);

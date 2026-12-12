@@ -5,6 +5,7 @@ import { createConfiguredApp } from '../src/main';
 import { computeWebhookSignature } from '../src/modules/channels/channels.module';
 import { adminTokens } from './helpers/auth';
 import { createGenericSandboxAccount } from './helpers/channels';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Pruebas de cierre de la auditoría 2026-11-28 (GAP-*).
@@ -68,21 +69,22 @@ describe('Remediación de auditoría — seguridad, P01, ruteo e IA', () => {
 
   it('GAP-M02-001: un admin de otro tenant NO puede tomar una cuenta existente cambiando su contraseña', async () => {
     const email = `victima.${Date.now().toString().slice(-7)}@novahealth.mx`;
-    const created = await api(tokens.novaAdmin).post('/api/v1/admin/users', {
-      email,
-      fullName: 'Usuaria Nova',
-      password: 'ClaveOriginal2026!',
-    });
+    const created = await createUserWithPassword(app.getHttpServer(), tokens.novaAdmin, { email, fullName: 'Usuaria Nova' }, 'ClaveOriginal2026!');
     expect(created.status).toBe(201);
 
-    // Admin de Acme intenta "crear" el mismo correo con otra contraseña
-    const hijack = await api(tokens.acmeAdmin).post('/api/v1/admin/users', {
-      email,
-      fullName: 'Nombre Cambiado',
-      password: 'ClaveAtacante2026!',
-    });
+    // Admin de Acme intenta "crear" el mismo correo con otra contraseña: la API ya no acepta contraseñas (F13-21)
+    const withPassword = await api(tokens.acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Nombre Cambiado', password: 'ClaveAtacante2026!' });
+    expect(withPassword.status).toBe(400);
+    expect(withPassword.body.code).toBe('PASSWORD_SET_BY_USER');
+    // Sin contraseña solo se vincula: no recibe un enlace para fijar la contraseña ajena
+    const hijack = await api(tokens.acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Nombre Cambiado' });
     expect(hijack.status).toBe(201);
     expect(hijack.body.linkedExistingIdentity).toBe(true);
+    expect(hijack.body.activation).toBeUndefined();
+    // Y tampoco puede restablecerla: la identidad es compartida
+    const reset = await api(tokens.acmeAdmin).post(`/api/v1/admin/users/${created.body.id}/password/reset`, { reason: 'intento de tomar la cuenta ajena' });
+    expect(reset.status).toBe(409);
+    expect(reset.body.code).toBe('PASSWORD_SHARED_IDENTITY');
 
     expect((await login(email, 'nova-health-mx', 'ClaveAtacante2026!')).status).toBe(401);
     expect((await login(email, 'nova-health-mx', 'ClaveOriginal2026!')).status).toBe(201);

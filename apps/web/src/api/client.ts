@@ -11,6 +11,8 @@ export interface AuthUser {
   sessionId?: string;
   /** La sesión superó la verificación en dos pasos. */
   mfaVerified?: boolean;
+  /** Tiene un segundo factor activo (cambiar la contraseña pide su código). */
+  mfaEnabled?: boolean;
   /** La política exige MFA a este usuario (rol privilegiado o acceso de emergencia). */
   mfaRequired?: boolean;
   sessionScope?: 'FULL' | 'MFA_ENROLLMENT';

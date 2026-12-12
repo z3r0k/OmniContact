@@ -8,7 +8,11 @@ import { createConfiguredApp } from '../src/main';
 import { evidenceDigest, SemanticEngine } from '../src/qa/evaluator';
 import { loadEvidence } from '../src/qa/evidence';
 import { QaPipeline } from '../src/qa/pipeline';
-import { adminTokens, freshTotp, login, loginFull, PASSWORD } from './helpers/auth';
+import { adminTokens, freshTotp, login, loginFull } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
+
+/** F13-21: la clave demo publicada ya no vale para cuentas nuevas; esta es solo de prueba. */
+const NEW_USER_PASSWORD = 'ClaveDePrueba2026!';
 
 /**
  * Fase 5 — QA automática, cobertura con excepciones, calibración y apelaciones (API, worker y base reales).
@@ -77,9 +81,9 @@ describe('Fase 5 — QA automática, cobertura, calibración y apelaciones (API,
     const roles = await api(adminTokens().acmeAdmin).get('/api/v1/admin/roles');
     const role = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === 'QA_LEAD')!;
     const email = `f5.${label}.${run.toLowerCase()}@acmefin.co`;
-    const created = await api(adminTokens().acmeAdmin).post('/api/v1/admin/users', { email, fullName: `QA sintético ${label}`, password: PASSWORD, roleIds: [role.id] });
+    const created = await createUserWithPassword(http(), adminTokens().acmeAdmin, { email, fullName: `QA sintético ${label}`, roleIds: [role.id] }, NEW_USER_PASSWORD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const first = await login(http(), email, 'acme-fin-co', PASSWORD);
+    const first = await login(http(), email, 'acme-fin-co', NEW_USER_PASSWORD);
     const start = await api(first.body.accessToken).post('/api/v1/auth/mfa/enrollment');
     const confirm = await api(first.body.accessToken).post('/api/v1/auth/mfa/enrollment/confirm', { code: await freshTotp(start.body.secret) });
     expect(confirm.status, JSON.stringify(confirm.body)).toBe(201);

@@ -11,7 +11,11 @@ import { KnowledgeIngestionPipeline } from '../src/knowledge/ingestion-pipeline'
 import { LocalEncryptedStore, loadKnowledgeStoreFromEnv } from '../src/knowledge/storage';
 import { WorkerDb } from '../src/messaging/worker-db';
 import { createConfiguredApp } from '../src/main';
-import { adminTokens, freshTotp, login, loginFull, PASSWORD } from './helpers/auth';
+import { adminTokens, freshTotp, login, loginFull } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
+
+/** F13-21: la clave demo publicada ya no vale para cuentas nuevas; esta es solo de prueba. */
+const NEW_USER_PASSWORD = 'ClaveDePrueba2026!';
 import * as F from './helpers/knowledge-fixtures';
 
 /**
@@ -109,9 +113,9 @@ describe.skipIf(!AV_PORT)('Fase 6 — pipeline documental (API, worker, base y C
       role = { id: r.body.id ?? r.body.role?.id, code: 'KB_EDITOR' };
     }
     const email = `f6.kb.${run.toLowerCase()}@novahealth.mx`;
-    const created = await api(adminTokens().novaAdmin).post('/api/v1/admin/users', { email, fullName: 'Editor KB sintético', password: PASSWORD, roleIds: [role.id] });
+    const created = await createUserWithPassword(http(), adminTokens().novaAdmin, { email, fullName: 'Editor KB sintético', roleIds: [role.id] }, NEW_USER_PASSWORD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const first = await login(http(), email, 'nova-health-mx', PASSWORD);
+    const first = await login(http(), email, 'nova-health-mx', NEW_USER_PASSWORD);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     const probe = await api(first.body.accessToken).get('/api/v1/knowledge/documents?limit=1');
     if (probe.status === 200) return first.body.accessToken;

@@ -12,6 +12,7 @@ import { enqueueDomainEvent } from '../src/messaging/domain-events';
 import { toEnvelope } from '../src/messaging/outbox-publisher';
 import { NotificationRealtimeBridge } from '../src/modules/notifications/notifications.module';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 9 — Smart Routing, tiempo real, escritorio, copiloto y ACW (tarea 11 de la especificación).
@@ -66,7 +67,7 @@ describe('Fase 9 — enrutamiento, escritorio, copiloto y ACW', () => {
     }
     if (!role) throw new Error(`Rol ${roleCode} no disponible`);
     const email = `f9.${label}.${run}@acmefin.co`;
-    const created = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Fase9 ${label}`, password: PWD, roleIds: [role.id] });
+    const created = await createUserWithPassword(http(), acmeAdmin, { email, fullName: `Fase9 ${label}`, roleIds: [role.id] }, PWD);
     expect(created.status).toBe(201);
     id[label] = created.body.id;
     const res = await login(http(), email, SLUG, PWD);
@@ -138,8 +139,7 @@ describe('Fase 9 — enrutamiento, escritorio, copiloto y ACW', () => {
       expect(created.status).toBe(201);
       const role = { id: created.body.id as string };
       const email = `f9.novasup.${run}@novahealth.mx`;
-      expect((await request(http()).post('/api/v1/admin/users').set(bearer(novaAdmin))
-        .send({ email, fullName: 'Fase9 Nova Sup', password: PWD, roleIds: [role.id] })).status).toBe(201);
+      expect((await createUserWithPassword(http(), novaAdmin, { email, fullName: 'Fase9 Nova Sup', roleIds: [role.id] }, PWD)).status).toBe(201);
       novaSup = (await login(http(), email, 'nova-health-mx', PWD)).body.accessToken;
     }
     contactId = (await q<{ id: string }>(`SELECT id FROM crm.contacts ORDER BY created_at LIMIT 1`))[0].id;

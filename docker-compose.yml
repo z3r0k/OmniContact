@@ -113,6 +113,7 @@ services:
       - ./database/scripts/42_least_privilege_identity_and_catalogs.sql:/docker-entrypoint-initdb.d/31_least_privilege_identity_and_catalogs.sql:ro
       # Go-Live F13-14: el texto enviado de una sugerencia de IA lo escribe la base cuando consta el envío
       - ./database/scripts/43_ai_sent_text_from_delivery.sql:/docker-entrypoint-initdb.d/32_ai_sent_text_from_delivery.sql:ro
+      - ./database/scripts/44_password_lifecycle.sql:/docker-entrypoint-initdb.d/33_password_lifecycle.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-omnicontact}"]
       interval: 5s
@@ -190,6 +191,13 @@ services:
       TRUST_PROXY: "1"   # un proxy propio (nginx del servicio web), que sobrescribe X-Forwarded-For
       CORS_ORIGIN: http://localhost:${WEB_PORT:-8080}
       ENABLE_DEMO_LOGIN: "true"
+      # F13-21: correos de contraseña (activación y restablecimiento). Vacío = sin envío: el enlace se muestra una vez al administrador
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:${WEB_PORT:-8080}}
+      PASSWORD_MAIL_PROVIDER: ${PASSWORD_MAIL_PROVIDER:-}
+      PASSWORD_MAIL_FROM: ${PASSWORD_MAIL_FROM:-}
+      PASSWORD_MAIL_FROM_NAME: ${PASSWORD_MAIL_FROM_NAME:-}
+      PASSWORD_MAIL_REPLY_TO: ${PASSWORD_MAIL_REPLY_TO:-}
+      PASSWORD_MAIL_API_KEY_REF: ${PASSWORD_MAIL_API_KEY_REF:-}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-omnicontact}

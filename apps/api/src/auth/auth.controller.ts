@@ -5,12 +5,24 @@ import { z } from 'zod';
 import { RateLimit } from '../common/rate-limit';
 import { JwtAuthGuard } from './auth.guard';
 import { AuthService, RequestMeta } from './auth.service';
+import { PasswordService } from './password.service';
 import { AllowMfaEnrollment, AuthUser, CurrentUser, RequireMfa } from './auth.types';
 
 const loginSchema = z.object({
   email: z.string().email('Ingresa un correo electrónico válido'),
   password: z.string().min(1, 'La contraseña es requerida'),
   tenantSlug: z.string().min(2, 'Debes seleccionar una organización'),
+});
+
+const forgotSchema = z.object({ email: z.string().trim().email('Ingresa un correo electrónico válido').max(254) });
+const setupSchema = z.object({
+  token: z.string().trim().min(20, 'Falta el código del enlace').max(100),
+  newPassword: z.string().min(1, 'Escribe la contraseña nueva').max(200),
+});
+const changeSchema = z.object({
+  currentPassword: z.string().min(1, 'Escribe tu contraseña actual').max(200),
+  newPassword: z.string().min(1, 'Escribe la contraseña nueva').max(200),
+  mfaCode: z.string().trim().max(20).optional(),
 });
 
 const codeSchema = z.object({
@@ -38,7 +50,37 @@ function metaOf(req: Request & { correlationId?: string }): RequestMeta {
 @ApiTags('Auth & Tenant')
 @Controller('api/v1')
 export class AuthController {
-  constructor(@Inject(AuthService) private readonly authService: AuthService) {}
+  constructor(
+    @Inject(AuthService) private readonly authService: AuthService,
+    @Inject(PasswordService) private readonly passwords: PasswordService,
+  ) {}
+
+  @Post('auth/password/forgot')
+  @UseGuards(RateLimit(5, 15 * 60_000))
+  @ApiOperation({ summary: 'Pide un enlace para restablecer la contraseña. Responde 202 siempre, exista o no el correo' })
+  forgotPassword(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    this.passwords.requestReset(parse(forgotSchema, body).email);
+    res.status(HttpStatus.ACCEPTED);
+    return { message: 'Si el correo pertenece a una cuenta activa, recibirás un enlace para elegir una contraseña nueva. Si no te llega en unos minutos o tu cuenta está inactiva, comunícate con el administrador.' };
+  }
+
+  @Post('auth/password/setup')
+  // Los enlaces tienen 256 bits: el límite frena abusos, no adivinanzas
+  @UseGuards(RateLimit(30, 15 * 60_000))
+  @ApiOperation({ summary: 'Elige la contraseña con un enlace de un solo uso (alta o restablecimiento). Cierra todas las sesiones' })
+  setPassword(@Body() body: unknown) {
+    const data = parse(setupSchema, body);
+    return this.passwords.setWithToken(data.token, data.newPassword);
+  }
+
+  @Post('auth/password/change')
+  @UseGuards(JwtAuthGuard, RateLimit(5, 15 * 60_000))
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cambia la propia contraseña (pide la actual y el segundo factor si está activo). Cierra todas las sesiones' })
+  changePassword(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    const data = parse(changeSchema, body);
+    return this.passwords.changeOwn(user, data.currentPassword, data.newPassword, data.mfaCode);
+  }
 
   @Get('auth/tenants')
   @ApiOperation({ summary: 'Lista los tenants activos disponibles para el selector de inicio de sesión' })

@@ -21,6 +21,7 @@ import { HandlerTimeoutError, WorkerDb } from '../src/messaging/worker-db';
 import { WorkerRuntime } from '../src/messaging/worker-runtime';
 import { NotificationRealtimeBridge } from '../src/modules/notifications/notifications.module';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 2 — GAP-M26-003 / GAP-M25-001: Outbox, publicador con confirmaciones, Inbox,
@@ -236,7 +237,7 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
     const roles = await api(acmeAdmin).get('/api/v1/admin/roles');
     const role = (roles.body.items as Array<{ id: string; code: string }>).find((r) => r.code === roleCode)!;
     const email = `msg.${label}.${run}@acmefin.co`;
-    const created = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Mensajería ${label}`, password: PWD, roleIds: [role.id] });
+    const created = await createUserWithPassword(http(), acmeAdmin, { email, fullName: `Mensajería ${label}`, roleIds: [role.id] }, PWD);
     expect(created.status).toBe(201);
     id[label] = created.body.id;
     const res = await login(http(), email, SLUG, PWD);

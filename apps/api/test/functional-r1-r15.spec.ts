@@ -5,6 +5,7 @@ import { DatabaseService } from '../src/database/database.service';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens } from './helpers/auth';
 import { createGenericSandboxAccount } from './helpers/channels';
+import { createUserWithPassword } from './helpers/users';
 
 describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreSQL 18 (R1-R15)', () => {
   let app: INestApplication;
@@ -171,7 +172,7 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     const dual = await request(app.getHttpServer())
       .post('/api/v1/admin/users')
       .set('Authorization', `Bearer ${tokenAcmeAdmin}`)
-      .send({ email: `doble.rol.${Date.now().toString().slice(-6)}@acmefin.co`, fullName: 'Editor y Supervisor', password: 'DobleRol2026!', roleIds });
+      .send({ email: `doble.rol.${Date.now().toString().slice(-6)}@acmefin.co`, fullName: 'Editor y Supervisor', roleIds });
     expect(dual.status).toBe(409);
     expect(dual.body.code).toBe('SINGLE_ROLE_ONLY');
     const perms = await request(app.getHttpServer()).get('/api/v1/admin/permissions').set('Authorization', `Bearer ${tokenAcmeAdmin}`);
@@ -309,7 +310,6 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
       .send({
         email: `blocked.${Date.now()}@acmefin.co`,
         fullName: 'Usuario Bloqueado',
-        password: 'Password2026!',
       });
     expect(denied.status).toBe(403);
 
@@ -336,21 +336,13 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
     expect(roleRes.status).toBe(201);
     const roleId = roleRes.body.id as string;
 
-    // 5. Crear nuevo usuario con contraseña propia y asignarle el rol recién creado
+    // 5. Crear nuevo usuario con el rol recién creado; la persona elige su contraseña con el enlace (F13-21)
     const newEmail = `nuevo.qa.${Date.now().toString().slice(-6)}@acmefin.co`;
-    const userRes = await request(app.getHttpServer())
-      .post('/api/v1/admin/users')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        email: newEmail,
-        fullName: 'Nuevo Usuario QA',
-        password: 'ClavePropia2026!',
-        jobTitle: 'Analista RBAC',
-        roleIds: [roleId],
-      });
+    const userRes = await createUserWithPassword(app.getHttpServer(), adminToken,
+      { email: newEmail, fullName: 'Nuevo Usuario QA', jobTitle: 'Analista RBAC', roleIds: [roleId] }, 'ClavePropia2026!');
     expect(userRes.status).toBe(201);
 
-    // 6. El nuevo usuario puede iniciar sesión inmediatamente con su contraseña y recibe su rol y permiso
+    // 6. Tras elegir su contraseña con el enlace de activación, inicia sesión y recibe su rol y permiso
     const newUserLogin = await request(app.getHttpServer())
       .post('/api/v1/auth/session')
       .send({ email: newEmail, password: 'ClavePropia2026!', tenantSlug: 'acme-fin-co' });

@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Building2,
+  KeyRound,
   LogOut,
   Menu,
   X,
@@ -13,11 +14,13 @@ import { NAV_GROUPS } from './navigation';
 import { NotificationBell } from './NotificationBell';
 import { ConnectionIndicator, RealtimeProvider } from '../realtime/RealtimeContext';
 import { humanize } from '../i18n/labels';
+import { ChangePasswordDialog } from './PasswordForms';
 
 export function WorkspaceLayout() {
   const { user, logout, token } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   const handleLogout = () => {
     logout();
@@ -112,6 +115,14 @@ export function WorkspaceLayout() {
         </div>
         <button
           type="button"
+          onClick={() => setChangingPassword(true)}
+          className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800"
+        >
+          <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+          Cambiar mi contraseña
+        </button>
+        <button
+          type="button"
           onClick={handleLogout}
           className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
         >
@@ -125,6 +136,19 @@ export function WorkspaceLayout() {
   return (
     <RealtimeProvider token={token}>
     <div className="flex min-h-screen bg-slate-50">
+      {changingPassword && (
+        <ChangePasswordDialog
+          mfaEnabled={Boolean(user?.mfaEnabled)}
+          onClose={() => setChangingPassword(false)}
+          onChanged={() => {
+            setChangingPassword(false);
+            // El aviso viaja aparte: al cerrar la sesión, la ruta protegida redirige al ingreso sin parámetros
+            sessionStorage.setItem('omnicontact_login_notice', 'password-changed');
+            logout();
+            navigate('/login');
+          }}
+        />
+      )}
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 

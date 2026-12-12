@@ -7,6 +7,7 @@ import { totpCodeForStep, totpStepAt } from '../src/auth/mfa-crypto';
 import { DatabaseService } from '../src/database/database.service';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens, bearer, freshTotp, login, loginFull, verifyChallenge } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 1 — GAP-M02-006: MFA para privilegiados y acceso de emergencia (break-glass).
@@ -86,7 +87,7 @@ describe('Fase 1 — MFA (TOTP) y break-glass', () => {
     roleIds.CUSTOM_SENSITIVE = customRole.body.id;
 
     const create = async (email: string, roleIdList: string[]) => {
-      const res = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Prueba ${email.split('@')[0]}`, password: PWD, roleIds: roleIdList });
+      const res = await createUserWithPassword(server, acmeAdmin, { email, fullName: `Prueba ${email.split('@')[0]}`, roleIds: roleIdList }, PWD);
       expect(res.status).toBe(201);
       ids[email] = res.body.id;
     };
@@ -420,9 +421,9 @@ describe('Fase 1 — MFA (TOTP) y break-glass', () => {
     const two = await api(acmeAdmin).put(`/api/v1/admin/users/${ids[users.agent]}/roles`, { roleIds: [roleIds.KB_EDITOR, approverRoleId] });
     expect(two.status).toBe(409);
     expect(two.body.code).toBe('SINGLE_ROLE_ONLY');
-    const twoOnCreate = await api(acmeAdmin).post('/api/v1/admin/users', {
-      email: `dos.roles.${run}@acmefin.co`, fullName: 'Dos roles', password: PWD, roleIds: [roleIds.AGENT, roleIds.QA_LEAD],
-    });
+    const twoOnCreate = await createUserWithPassword(server, acmeAdmin, {
+      email: `dos.roles.${run}@acmefin.co`, fullName: 'Dos roles', roleIds: [roleIds.AGENT, roleIds.QA_LEAD],
+    }, PWD);
     expect(twoOnCreate.status).toBe(409);
     expect(twoOnCreate.body.code).toBe('SINGLE_ROLE_ONLY');
     // El mismo rol repetido no es "dos roles"
@@ -451,7 +452,7 @@ describe('Fase 1 — MFA (TOTP) y break-glass', () => {
     });
     expect(custom.status).toBe(201);
     const email = `asesor.pqrs.${run}@acmefin.co`;
-    expect((await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Asesor PQRS', password: PWD, roleIds: [custom.body.id] })).status).toBe(201);
+    expect((await createUserWithPassword(server, acmeAdmin, { email, fullName: 'Asesor PQRS', roleIds: [custom.body.id] }, PWD)).status).toBe(201);
     const res = await login(server, email, SLUG, PWD);
     expect(res.status).toBe(201);
     expect(res.body.user.roles).toEqual([`ASESOR_PQRS_${run}`]);
@@ -510,7 +511,7 @@ describe('Fase 1 — MFA (TOTP) y break-glass', () => {
     );
     expect(isSystem).toBe(false);
     const email = `imitacion.${run}@acmefin.co`;
-    expect((await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Imitación', password: PWD, roleIds: [fakeId] })).status).toBe(201);
+    expect((await createUserWithPassword(server, acmeAdmin, { email, fullName: 'Imitación', roleIds: [fakeId] }, PWD)).status).toBe(201);
     const res = await login(server, email, SLUG, PWD);
     expect(res.status).toBe(201); // no hereda la exportación de métricas (sensible) ni exige MFA
     expect(res.body.user.permissions).not.toContain('analytics.metrics.export');
@@ -523,7 +524,7 @@ describe('Fase 1 — MFA (TOTP) y break-glass', () => {
     const perms = await api(acmeAdmin).get('/api/v1/admin/permissions');
     const read = (perms.body.items as Array<{ id: string; code: string }>).find((p) => p.code === 'crm.contacts.read')!;
     const role = await api(acmeAdmin).post('/api/v1/admin/roles', { code: `LECTOR_${run}`, name: 'Lector', permissionIds: [read.id] });
-    expect((await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Lector', password: PWD, roleIds: [role.body.id] })).status).toBe(201);
+    expect((await createUserWithPassword(server, acmeAdmin, { email, fullName: 'Lector', roleIds: [role.body.id] }, PWD)).status).toBe(201);
     const token = (await login(server, email, SLUG, PWD)).body.accessToken as string;
     expect((await api(token).get('/api/v1/contacts?limit=1')).status).toBe(200);
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Building2,
@@ -16,6 +16,9 @@ import {
 import { apiFetch, AuthUser, DemoAccount } from '../api/client';
 import { EnrollmentStart, useAuth } from '../context/AuthContext';
 import { ErrorBanner } from '../components/UiPrimitives';
+
+/** La ayuda con cuentas y clave de demostración solo existe en compilaciones de desarrollo (F13-21). */
+const DEMO_HELP = import.meta.env.DEV || import.meta.env.VITE_DEMO_LOGIN === 'true';
 
 export interface TenantOption {
   id: string;
@@ -50,6 +53,17 @@ export function LoginPage() {
   const [showDevHelp, setShowDevHelp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const location = useLocation();
+  const [notice] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const pending = sessionStorage.getItem('omnicontact_login_notice');
+    if (pending === 'password-changed') return 'Tu contraseña cambió y se cerraron todas tus sesiones. Entra con la contraseña nueva.';
+    if (q.get('expired')) return 'Tu sesión terminó. Vuelve a entrar.';
+    return null;
+  });
+
+  // El aviso se borra cuando la persona vuelve a intentar entrar, no al montar: tras cambiar la contraseña,
+  // una petición que recibió el 401 puede recargar esta pantalla después de que ya se mostró.
 
   const tenantsQuery = useQuery({
     queryKey: ['auth-tenants'],
@@ -58,7 +72,7 @@ export function LoginPage() {
 
   const demoAccountsQuery = useQuery({
     queryKey: ['demo-accounts'],
-    enabled: showDevHelp,
+    enabled: DEMO_HELP && showDevHelp,
     queryFn: () => apiFetch<DemoAccount[]>('/api/v1/auth/demo-accounts'),
   });
 
@@ -71,6 +85,7 @@ export function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    sessionStorage.removeItem('omnicontact_login_notice');
 
     if (!tenantSlug) {
       setError('Selecciona la organización a la que deseas entrar.');
@@ -148,6 +163,9 @@ export function LoginPage() {
         {/* Main Login Card */}
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
           {error && <ErrorBanner message={error} />}
+          {step.name === 'password' && notice && (
+            <p role="status" className="mb-4 rounded-lg border border-emerald-800 bg-emerald-950/60 p-3 text-sm text-emerald-200">{notice}</p>
+          )}
 
           {step.name === 'mfa' && (
             <form onSubmit={(e) => void handleMfa(e)} className="space-y-4" aria-label="Verificación en dos pasos">
@@ -345,8 +363,13 @@ export function LoginPage() {
             >
               {submitting ? 'Validando credenciales...' : 'Iniciar sesión'}
             </button>
+            <Link to="/password/forgot" state={{ email: email.trim() }}
+              className="block w-full text-center text-xs text-indigo-300 underline hover:text-indigo-200">
+              ¿Olvidaste tu contraseña?
+            </Link>
           </form>
           )}
+
 
           {/* Indicador de seguridad multi-tenant */}
           <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-slate-800 pt-4 text-[11px] text-slate-400">
@@ -355,7 +378,8 @@ export function LoginPage() {
           </div>
         </div>
 
-        {/* Ayuda opcional plegable para pruebas locales */}
+        {/* Ayuda opcional plegable para pruebas locales: no existe en la compilación de producción */}
+        {DEMO_HELP && (
         <div className="mt-4 rounded-xl border border-slate-800/80 bg-slate-900/60">
           <button
             type="button"
@@ -400,6 +424,7 @@ export function LoginPage() {
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

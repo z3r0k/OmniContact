@@ -8,6 +8,7 @@ import { DatabaseService } from '../src/database/database.service';
 import { deterministicVector } from '../src/knowledge/embeddings';
 import { adminTokens, freshTotp, login } from './helpers/auth';
 import { createGenericSandboxAccount } from './helpers/channels';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 7 — Orquestador IA contra PostgreSQL real (datos sintéticos).
@@ -96,9 +97,9 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
     const role = await api(tokens.acmeAdmin).post('/api/v1/admin/roles', { code: `AI_APROBADOR_${sfx}`, name: 'Aprobador de IA (prueba)', permissionIds: [permId] });
     expect(role.status).toBe(201);
     const email = `aprobador.ia.${sfx}@acmefin.co`;
-    const created = await api(tokens.acmeAdmin).post('/api/v1/admin/users', { email, fullName: 'Aprobadora IA', password: 'AprobadorIA2026!', roleIds: [role.body.id] });
+    const created = await createUserWithPassword(app.getHttpServer(), tokens.acmeAdmin, { email, fullName: 'Aprobadora IA', roleIds: [role.body.id] }, 'ClaveSegura2026!');
     expect(created.status).toBe(201);
-    const first = await login(app.getHttpServer(), email, 'acme-fin-co', 'AprobadorIA2026!');
+    const first = await login(app.getHttpServer(), email, 'acme-fin-co', 'ClaveSegura2026!');
     expect(first.status).toBe(202);
     const enrollToken = first.body.enrollmentToken as string;
     const start = await api(enrollToken).post('/api/v1/auth/mfa/enrollment');

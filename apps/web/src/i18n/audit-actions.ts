@@ -36,6 +36,11 @@ const ACTIONS: Record<string, string> = {
 
   // Accesos y cuentas
   AUTH_MFA_CHALLENGE_ISSUED: 'Segundo factor solicitado',
+  AUTH_PASSWORD_ACTIVATION_ISSUED: 'Enlace de activación emitido',
+  AUTH_PASSWORD_RESET_BY_ADMIN: 'Contraseña restablecida por un administrador',
+  AUTH_PASSWORD_RESET_REQUESTED: 'Restablecimiento de contraseña pedido',
+  AUTH_PASSWORD_SET: 'Contraseña elegida con un enlace',
+  AUTH_PASSWORD_CHANGED: 'Contraseña cambiada',
   AUTH_MFA_ENROLLED: 'Segundo factor activado',
   AUTH_MFA_ENROLLMENT_STARTED: 'Activación del segundo factor iniciada',
   AUTH_MFA_FACTOR_REVOKED: 'Segundo factor retirado',

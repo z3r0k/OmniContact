@@ -8,6 +8,7 @@ import { WorkerDb } from '../src/messaging/worker-db';
 import { requiredAgents } from '../src/wfm/capacity';
 import { PresenceTimeoutMonitor } from '../src/workforce/presence';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 10 (ampliación) — historial de presencia, ciclo de vida de asignaciones, capacidad medida y Erlang C.
@@ -58,9 +59,9 @@ describe('Fase 10 (ampliación) — presencia, concurrencia y Erlang C', () => {
   }
   async function newUser(label: string, roleCode: string, perms?: string[]) {
     email[label] = `f10b.${label}.${run}@acmefin.co`;
-    const created = await api(acmeAdmin).post('/api/v1/admin/users', {
-      email: email[label], fullName: `Fase10B ${label}`, password: PWD, roleIds: [await roleId(roleCode, perms)],
-    });
+    const created = await createUserWithPassword(http(), acmeAdmin, {
+      email: email[label], fullName: `Fase10B ${label}`, roleIds: [await roleId(roleCode, perms)],
+    }, PWD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     id[label] = created.body.id;
     const r = await login(http(), email[label], SLUG, PWD);

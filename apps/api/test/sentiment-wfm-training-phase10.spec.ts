@@ -12,6 +12,7 @@ import { EVAL_SET } from '../src/sentiment/eval-set';
 import { DETECTOR_VERSION } from '../src/sentiment/detector';
 import { SentimentPipeline } from '../src/sentiment/pipeline';
 import { adminTokens, bearer, freshTotp, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 10 — Sentimiento, alertas, WFM/forecast y capacitación (tarea 11 de la especificación).
@@ -71,7 +72,7 @@ describe('Fase 10 — sentimiento, alertas, WFM y capacitación', () => {
   async function newUser(label: string, roleCode: string, mfa = false, perms?: string[]) {
     const role = { id: await roleId(roleCode, perms) };
     const email = `f10.${label}.${run}@acmefin.co`;
-    const created = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Fase10 ${label}`, password: PWD, roleIds: [role.id] });
+    const created = await createUserWithPassword(http(), acmeAdmin, { email, fullName: `Fase10 ${label}`, roleIds: [role.id] }, PWD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     id[label] = created.body.id;
     const first = await login(http(), email, SLUG, PWD);
@@ -340,7 +341,7 @@ describe('Fase 10 — sentimiento, alertas, WFM y capacitación', () => {
     const perm = (roles.body.items as Array<{ id: string; code: string }>).find((x) => x.code === 'conversation.monitor')!;
     const role = await api(novaAdmin).post('/api/v1/admin/roles', { code: `F10_MON_${run}`, name: 'Monitoreo F10 (sintético)', permissionIds: [perm.id] });
     const email = `f10.novamon.${run}@novahealth.mx`;
-    expect((await api(novaAdmin).post('/api/v1/admin/users', { email, fullName: 'F10 Nova monitor', password: PWD, roleIds: [role.body.id] })).status).toBe(201);
+    expect((await createUserWithPassword(http(), novaAdmin, { email, fullName: 'F10 Nova monitor', roleIds: [role.body.id] }, PWD)).status).toBe(201);
     const novaMon = (await login(http(), email, 'nova-health-mx', PWD)).body.accessToken;
     expect((await api(novaMon).get(`/api/v1/alerts/${alertId}`)).status).toBe(404);
     expect((await api(novaMon).post(`/api/v1/alerts/${alertId}/acknowledge`, {})).status).toBe(404);

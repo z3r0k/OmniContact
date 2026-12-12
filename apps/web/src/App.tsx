@@ -14,6 +14,8 @@ import { ContactsPage } from './pages/ContactsPage';
 import { CoordinationPage } from './pages/CoordinationPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { LoginPage } from './pages/LoginPage';
+import { PasswordSetPage } from './pages/PasswordSetPage';
+import { PasswordForgotPage } from './pages/PasswordForgotPage';
 import { QaPage } from './pages/QaPage';
 import { RoutingAdminPage } from './pages/RoutingAdminPage';
 import { SupervisorPage } from './pages/SupervisorPage';
@@ -44,6 +46,8 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/password/set" element={<PasswordSetPage />} />
+      <Route path="/password/forgot" element={<PasswordForgotPage />} />
       <Route
         path="/workspace"
         element={

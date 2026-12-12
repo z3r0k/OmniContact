@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, KeyRound, Shield, UserPlus, Users } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, can } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ErrorBanner, KpiCard, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { ScrollArea } from '../components/ScrollArea';
@@ -23,12 +23,64 @@ interface IamUserRow {
   employee_code: string | null;
   job_title: string | null;
   roles: IamRoleRef[];
+  has_password?: boolean;
+  pending_password?: { purpose: string; expiresAt: string; delivery: string; deliveryStatus: string } | null;
+}
+
+/** Resultado de emitir un enlace de contraseña (F13-21). */
+type PasswordLink =
+  | { delivery: 'EMAIL'; deliveryStatus: 'SENT' | 'FAILED'; deliveryError: string | null; expiresAt: string }
+  | { delivery: 'SHOWN_ONCE'; code: string; link: string | null; expiresAt: string };
+
+const when = (iso: string) => new Date(iso).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** Enlace emitido: enviado, fallido o mostrado una sola vez (sin correo configurado). */
+function PasswordLinkNotice({ who, result, onClose }: { who: string; result: PasswordLink; onClose: () => void }) {
+  if (result.delivery === 'EMAIL' && result.deliveryStatus === 'SENT') {
+    return (
+      <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+        Enviamos a {who} un enlace para elegir su contraseña. Vence el {when(result.expiresAt)}.
+        <button type="button" onClick={onClose} className="ml-2 underline">Entendido</button>
+      </div>
+    );
+  }
+  if (result.delivery === 'EMAIL') {
+    return (
+      <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+        No se pudo enviar el correo a {who} ({result.deliveryError ?? 'motivo desconocido'}). La persona no puede entrar todavía:
+        revisa el correo de contraseñas y usa «Restablecer contraseña» para enviar otro enlace.
+        <button type="button" onClick={onClose} className="ml-2 underline">Entendido</button>
+      </div>
+    );
+  }
+  return (
+    <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+      <p className="font-semibold">El envío de correos de contraseña no está configurado. Entrega este enlace a {who} por un medio seguro.</p>
+      <p className="mt-1">Solo se muestra esta vez, sirve una sola vez y vence el {when(result.expiresAt)}. No lo guardes ni lo envíes por chat abierto.</p>
+      <code className="mt-2 block break-all rounded bg-white p-2 font-mono text-xs">{result.link ?? result.code}</code>
+      <div className="mt-2 flex gap-2">
+        <button type="button" onClick={() => void navigator.clipboard?.writeText(result.link ?? result.code)} className="rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs">Copiar</button>
+        <button type="button" onClick={onClose} className="rounded-lg bg-amber-800 px-3 py-1 text-xs font-semibold text-white">Ya lo entregué</button>
+      </div>
+    </div>
+  );
+}
+
+function passwordState(u: IamUserRow): string | null {
+  if (u.has_password !== false) return null;
+  const p = u.pending_password;
+  if (!p) return 'Sin contraseña y sin enlace vigente';
+  const what = p.purpose === 'ACTIVATION' ? 'Pendiente de activar' : 'Contraseña restablecida';
+  const how = p.delivery === 'SHOWN_ONCE' ? 'enlace entregado a mano' : p.deliveryStatus === 'SENT' ? 'correo enviado' : p.deliveryStatus === 'FAILED' ? 'el correo falló' : 'correo en envío';
+  return `${what} · ${how} · vence ${when(p.expiresAt)}`;
 }
 
 export function AdminUsersPage() {
   const qc = useQueryClient();
   const { user: currentUser } = useAuth();
   const isAdmin = currentUser?.roles.includes('TENANT_ADMIN') ?? false;
+  const canManage = can(currentUser, 'iam.users.manage');
+  const [linkResult, setLinkResult] = useState<{ who: string; result: PasswordLink } | null>(null);
 
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -38,7 +90,6 @@ export function AdminUsersPage() {
   // Form crear usuario
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('OmniContact2026!');
   const [employeeCode, setEmployeeCode] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [newRoleIds, setNewRoleIds] = useState<string[]>([]);
@@ -69,13 +120,14 @@ export function AdminUsersPage() {
         body: JSON.stringify({
           fullName,
           email,
-          password,
           employeeCode: employeeCode || undefined,
           jobTitle: jobTitle || undefined,
           roleIds: newRoleIds,
         }),
       }),
     onSuccess: (data: unknown) => {
+      const created = data as { note?: string; email?: string; activation?: PasswordLink };
+      if (created.activation) setLinkResult({ who: created.email ?? 'la persona', result: created.activation });
       setShowCreate(false);
       setFullName('');
       setEmail('');
@@ -83,7 +135,7 @@ export function AdminUsersPage() {
       setJobTitle('');
       setNewRoleIds([]);
       setError(null);
-      setNotice((data as { note?: string } | undefined)?.note ?? 'Usuario creado y habilitado. La acción quedó registrada en la auditoría.');
+      setNotice(created.note ?? 'Usuario creado. Entrará cuando elija su contraseña con el enlace. La acción quedó registrada en la auditoría.');
       void qc.invalidateQueries({ queryKey: ['admin-users'] });
     },
     onError: (err: Error) => {
@@ -119,6 +171,21 @@ export function AdminUsersPage() {
     onSuccess: () => {
       setError(null);
       setNotice('Estado de membresía actualizado y auditado.');
+      void qc.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+    onError: (err: Error) => {
+      setNotice(null);
+      setError(err.message);
+    },
+  });
+
+  const resetPasswordMutation = useMutation({
+    mutationFn: ({ userId, reason }: { userId: string; email: string; reason: string }) =>
+      apiFetch<PasswordLink>(`/api/v1/admin/users/${userId}/password/reset`, { method: 'POST', body: JSON.stringify({ reason }) }),
+    onSuccess: (result, v) => {
+      setError(null);
+      setNotice('Contraseña anulada y sesiones cerradas. La acción quedó registrada en la auditoría.');
+      setLinkResult({ who: v.email, result });
       void qc.invalidateQueries({ queryKey: ['admin-users'] });
     },
     onError: (err: Error) => {
@@ -166,6 +233,7 @@ export function AdminUsersPage() {
       )}
 
       {error && <ErrorBanner message={error} />}
+      {linkResult && <PasswordLinkNotice who={linkResult.who} result={linkResult.result} onClose={() => setLinkResult(null)} />}
       {notice && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -221,18 +289,7 @@ export function AdminUsersPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
-            <div>
-              <label htmlFor="nuevo-usuario-3" className="block text-xs font-medium text-slate-700">Contraseña inicial (mín. 8) *</label>
-              <input
-                id="nuevo-usuario-3"
-                required
-                minLength={8}
-                type="text"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-sm"
-              />
-            </div>
+            <p className="self-end text-xs text-slate-600 sm:col-span-2 lg:col-span-1">La persona elegirá su contraseña con un enlace de un solo uso que le llega al correo.</p>
             <div>
               <label htmlFor="nuevo-usuario-4" className="block text-xs font-medium text-slate-700">Código empleado</label>
               <input
@@ -415,6 +472,7 @@ export function AdminUsersPage() {
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge status={u.membership_status} />
+                    {passwordState(u) && <p className="mt-1 max-w-[16rem] text-[11px] text-amber-800">{passwordState(u)}</p>}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
@@ -430,6 +488,19 @@ export function AdminUsersPage() {
                       >
                         Editar rol
                       </button>
+                      {canManage && u.id !== currentUser?.userId && (
+                        <button
+                          type="button"
+                          disabled={resetPasswordMutation.isPending}
+                          onClick={() => {
+                            const reason = window.prompt(`Restablecer la contraseña de ${u.full_name}: se anula la actual, se cierran sus sesiones y recibe un enlace nuevo.\n\nMotivo (mínimo 10 caracteres):`);
+                            if (reason?.trim()) resetPasswordMutation.mutate({ userId: u.id, email: u.email, reason: reason.trim() });
+                          }}
+                          className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                        >
+                          Restablecer contraseña
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>

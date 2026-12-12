@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseService } from '../src/database/database.service';
 import { createConfiguredApp } from '../src/main';
 import { adminTokens, bearer, login } from './helpers/auth';
+import { createUserWithPassword } from './helpers/users';
 
 /**
  * Fase 11 — BI, diccionario KPI versionado y conciliación.
@@ -60,7 +61,7 @@ describe('Fase 11 — KPI gobernados, tableros y conciliación', () => {
   }
   async function newUser(label: string, role: string, perms?: string[]) {
     const email = `f11.${label}.${run}@acmefin.co`;
-    const created = await api(acmeAdmin).post('/api/v1/admin/users', { email, fullName: `Fase11 ${label}`, password: PWD, roleIds: [await roleId(role, perms)] });
+    const created = await createUserWithPassword(http(), acmeAdmin, { email, fullName: `Fase11 ${label}`, roleIds: [await roleId(role, perms)] }, PWD);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     id[label] = created.body.id;
     const r = await login(http(), email, SLUG, PWD);
