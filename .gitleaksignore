@@ -1,0 +1,5 @@
+# Falsos positivos revisados (2026-12-11). Gitleaks revisa todo el historial, así que se excluyen por huella.
+# Nombre de la variable de entorno de un doble de prueba de Brevo (sin valor real).
+47fc8080f2c5074f91e37d91292f81c68e6f6aee:apps/api/test/password-lifecycle.spec.ts:generic-api-key:68
+# Contraseña sintética en una prueba de la interfaz.
+47fc8080f2c5074f91e37d91292f81c68e6f6aee:apps/web/src/test/password-flows.test.tsx:generic-api-key:121
