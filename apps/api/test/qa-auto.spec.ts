@@ -106,7 +106,7 @@ describe('Fase 5 — QA automática, cobertura, calibración y apelaciones (API,
                jsonb_build_object('synthetic', 'F5-' || $9::text))
        RETURNING id`,
       [ACME, o.verified ? contactId : plainContactId, ch[channel], channel, o.status ?? 'RESOLVED', o.assigned === undefined ? agentId : o.assigned,
-        o.language ?? 'es', o.intent === undefined ? 'CONSULTA_SALDO' : o.intent, `${run}-${key}`]);
+        o.language ?? 'es', o.intent === undefined ? 'GENERAL_SUPPORT_INQUIRY' : o.intent, `${run}-${key}`]);
     conv[key] = c.id;
     for (const [i, [speaker, text]] of (o.messages ?? []).entries()) {
       await q(

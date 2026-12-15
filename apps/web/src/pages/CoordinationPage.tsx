@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Plus } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { ErrorBanner, LoadingState, PageHeader, StatusBadge } from '../components/UiPrimitives';
-import { humanize } from '../i18n/labels';
+import { humanize, legible } from '../i18n/labels';
 import { CaseResponses } from './coordination/CaseResponses';
 import { ScrollArea } from '../components/ScrollArea';
 
@@ -296,7 +296,7 @@ export function CoordinationPage() {
                 <p className="mt-1 text-xs text-slate-500">
                   Responsable: {wi.coordinator_name ?? 'sin asignar'}
                   {wi.region_code ? ` • Región ${wi.region_code}` : ''}
-                  {wi.root_cause_cluster ? ` • Causa ${wi.root_cause_cluster}` : ''}
+                  {wi.root_cause_cluster ? ` • Causa raíz: ${legible(wi.root_cause_cluster)}` : ''}
                 </p>
                 {wi.case_sla_state && (
                   <p className="mt-1 text-xs text-slate-500">

@@ -25,6 +25,38 @@ import { EXCHANGES, parseEnvelope } from '../../messaging/contracts';
 import { consoleLogger, safeErrorMessage } from '../../messaging/log';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 
+/**
+ * F13-22 — Los códigos del payload se muestran con su texto; uno desconocido no se muestra crudo, se usa un texto
+ * genérico. Ninguno lleva datos personales.
+ */
+export const NOTIFICATION_CODE_TEXT: Record<string, Record<string, string>> = {
+  alertType: {
+    MFA_RESET_BY_ADMIN: 'se restableció la verificación en dos pasos de una cuenta',
+    BREAK_GLASS_REQUESTED: 'se solicitó un acceso de emergencia',
+    BREAK_GLASS_APPROVED: 'se aprobó un acceso de emergencia',
+    BREAK_GLASS_REJECTED: 'se rechazó un acceso de emergencia',
+    BREAK_GLASS_REVOKED: 'se retiró un acceso de emergencia',
+  },
+  kind: {
+    BACKLOG_STALE: 'hay mensajes pendientes de procesar desde hace demasiado tiempo',
+    PUBLISHER_DLQ: 'hay eventos que no se pudieron publicar',
+    CONSUMER_DLQ: 'hay mensajes en cuarentena tras fallar su procesamiento',
+  },
+  code: {
+    EVENT_SEQUENCE_GAP: 'falta un evento en la secuencia',
+    HASH_MISMATCH: 'un evento no coincide con su huella',
+    PREV_HASH_MISMATCH: 'la cadena de huellas está rota',
+  },
+  decision: {
+    UPHELD: 'se mantiene el resultado',
+    PARTIALLY_ADJUSTED: 'ajustada en parte',
+    ACCEPTED: 'aceptada',
+    REJECTED: 'rechazada',
+  },
+};
+const said = (field: string, value: unknown, fallback: string) =>
+  (typeof value === 'string' && NOTIFICATION_CODE_TEXT[field]?.[value]) || fallback;
+
 /** Texto de cada aviso. Solo usa identificadores y códigos del payload (sin datos personales). */
 export function renderNotification(templateCode: string, data: Record<string, unknown>): string {
   const caseNumber = typeof data.caseNumber === 'string' ? data.caseNumber : 'sin número';
@@ -45,10 +77,10 @@ export function renderNotification(templateCode: string, data: Record<string, un
     case 'WORK_ITEM_OVERDUE': return 'Una tarea está vencida.';
     case 'QA_REVIEW_REQUIRED': return 'Una evaluación de calidad requiere revisión humana.';
     case 'QA_APPEAL_RAISED': return 'Se presentó una apelación de calidad pendiente de revisión independiente.';
-    case 'QA_APPEAL_RESOLVED': return `Tu apelación de calidad fue resuelta (${String(data.decision ?? 'ver detalle')}).`;
-    case 'SECURITY_ALERT': return `Alerta de seguridad: ${String(data.alertType ?? 'evento')}.`;
-    case 'MESSAGING_ALERT': return `Alerta de mensajería: ${String(data.kind ?? 'revisar')}.`;
-    case 'AUDIT_INTEGRITY_ALERT': return `Alerta de integridad de auditoría: ${String(data.code ?? 'revisar')} (secuencia ${String(data.seq ?? '?')}).`;
+    case 'QA_APPEAL_RESOLVED': return `Tu apelación de calidad fue resuelta (${said('decision', data.decision, 'ver detalle')}).`;
+    case 'SECURITY_ALERT': return `Alerta de seguridad: ${said('alertType', data.alertType, 'revisa la bitácora de auditoría')}.`;
+    case 'MESSAGING_ALERT': return `Alerta de mensajería: ${said('kind', data.kind, 'revisa el estado de la mensajería')}.`;
+    case 'AUDIT_INTEGRITY_ALERT': return `Alerta de integridad de auditoría: ${said('code', data.code, 'revisa la cadena')} (secuencia ${String(data.seq ?? '?')}).`;
     default: return 'Tienes un aviso nuevo.';
   }
 }

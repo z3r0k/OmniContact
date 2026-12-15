@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { explainAcwDraft, humanize, legible, translate } from '../i18n/labels';
+import { engineLabel, explainAcwDraft, humanize, legible, translate } from '../i18n/labels';
 
 /**
  * F13-19 — Los códigos del sistema se leen de su origen (migraciones y código de la API), no de una lista
@@ -17,7 +17,7 @@ const literals = (text: string) => [...text.matchAll(/'([A-Z][A-Z0-9_]+)'/g)].ma
 
 /** Columnas cuyo código no se muestra en ninguna pantalla (o tiene su propia tabla de textos en la página). */
 const NOT_SHOWN = new Set([
-  'access_level', 'activity_type', 'acw_duration_source', 'adapter_kind', 'agent_action', 'agent_decision', 'agent_type', 'algorithm',
+  'access_level', 'activity_type', 'acw_duration_source', 'agent_action', 'agent_decision', 'agent_type', 'algorithm',
   'approved_role', 'artifact_type', 'category', 'closed_reason', 'content_type', 'cost_source', 'decision', 'detected_format', 'eligibility',
   'error_class', 'execution_mode', 'execution_status', 'export_format', 'extraction_mode', 'factor_type', 'feedback_source', 'feedback_type',
   'granularity', 'integration_mode', 'key_custody', 'kpi_code', 'match_method', 'modality', 'notification_channel', 'object_kind',
@@ -73,6 +73,18 @@ describe('F13-19 — códigos del sistema en lenguaje claro', () => {
     ['SUFFICIENT', 'AMBIGUOUS', 'NONE', 'COPILOT'].forEach((c) => codes.delete(c)); // condiciones de la misma línea, no motivos
     expect(codes.size).toBeGreaterThan(60);
     expect([...codes].filter((c) => !translate(c)).sort()).toEqual([]);
+  });
+
+  it('F13-22: cada motor de evaluación que define la API tiene texto', () => {
+    const engines = new Set(API.flatMap(({ src }) => [...src.matchAll(/_ENGINE\s*=\s*\{\s*code:\s*'([A-Z][A-Z0-9_]+)'/g)].map((m) => m[1])));
+    expect([...engines].sort()).toEqual(expect.arrayContaining(['HUMAN_REVIEW', 'QA_RULES'])); // si el patrón deja de encontrarlos, la prueba no vale
+    expect([...engines].filter((c) => !translate(c)).sort()).toEqual([]);
+  });
+
+  it('F13-22: un motor compuesto traduce lo del sistema y deja tal cual el motor semántico', () => {
+    expect(engineLabel('QA_RULES+GEMINI-QA')).toBe('Reglas de calidad + GEMINI-QA');
+    expect(engineLabel('HUMAN_REVIEW')).toBe('Revisión por una persona');
+    expect(engineLabel(null)).toBe('—');
   });
 
   it('un código desconocido se muestra legible y los de la organización no se renombran', () => {

@@ -24,7 +24,7 @@ const turn = (speaker: EvidenceTurn['speaker'], text: string, extra: Partial<Evi
 
 const evidence = (turns: EvidenceTurn[], over: Partial<InteractionEvidence> = {}): InteractionEvidence => ({
   conversationId: '00000000-0000-4000-8000-0000000000aa', channelType: 'WHATSAPP', status: 'RESOLVED', language: 'es',
-  intent: 'CONSULTA_SALDO', hasDisposition: false, hadHumanHandoff: false, subjectType: 'HUMAN_AGENT',
+  intent: 'GENERAL_SUPPORT_INQUIRY', hasDisposition: false, hadHumanHandoff: false, subjectType: 'HUMAN_AGENT',
   subjectUserId: '00000000-0000-4000-8000-0000000000bb', subjectAiAgentId: null, source: 'MESSAGES', turns, transcript: null,
   isVoice: false, captureGaps: [], identity: { verified: true, locator: { type: 'IDENTITY_VERIFICATION', id: 'x' } }, aiAnswers: [],
   ...over,

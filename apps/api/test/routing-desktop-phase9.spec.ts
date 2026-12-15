@@ -149,8 +149,8 @@ describe('Fase 9 — enrutamiento, escritorio, copiloto y ACW', () => {
     const queue = async (code: string, req: string[], maxWait: number, overflow: string | null) =>
       (await q<{ id: string }>(
         `INSERT INTO workforce.queues (tenant_id, code, name, channel_types, required_skill_ids, sla_target_sec, max_wait_sec, overflow_queue_id, priority_weight, is_active)
-         VALUES ($1, $2, $2, ARRAY['WHATSAPP']::channel.channel_type[], $3::uuid[], 60, $4, $5, 1, true) RETURNING id`,
-        [tenantId, code, req, maxWait, overflow]))[0].id;
+         VALUES ($1, $2, $6, ARRAY['WHATSAPP']::channel.channel_type[], $3::uuid[], 60, $4, $5, 1, true) RETURNING id`,
+        [tenantId, code, req, maxWait, overflow, `Cola ${code.slice(4, 5)} de prueba F9`]))[0].id;
     qb = await queue(`F9_QB_${run}`, [], 86_400, null);
     qa = await queue(`F9_QA_${run}`, [skill], 30, qb);
     qc = await queue(`F9_QC_${run}`, [], 86_400, null);

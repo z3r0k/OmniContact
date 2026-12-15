@@ -24,6 +24,15 @@ export function humanize(code: string | null | undefined): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * F13-22 — Motor de evaluación. Puede ser compuesto («QA_RULES+<motor semántico>»): cada parte del sistema se
+ * traduce y el motor semántico, que identifica a un proveedor o modelo aprobado, se muestra tal cual.
+ */
+export function engineLabel(code: string | null | undefined): string {
+  if (!code) return '—';
+  return code.split('+').map((part) => translate(part) ?? part).join(' + ');
+}
+
 /** Código definido por la organización (p. ej. un segmento de clientes): legible, sin inventarle un nombre. */
 export function legible(code: string): string {
   return code.split('_').filter(Boolean).map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(' ');

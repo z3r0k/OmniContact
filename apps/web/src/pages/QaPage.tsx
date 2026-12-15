@@ -4,7 +4,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { Code, ErrorBanner, KpiCard, LoadingState, NoticeBanner, PageHeader, StatusBadge } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
-import { humanize } from '../i18n/labels';
+import { engineLabel, humanize } from '../i18n/labels';
 import { ScrollArea } from '../components/ScrollArea';
 
 /**
@@ -307,7 +307,7 @@ function EvaluationsTable({ origin, onSelect }: { origin: 'OPERATIONAL' | 'SEED_
                   <td className="px-4 py-3"><StatusBadge status={ev.evaluation_status} /></td>
                   <td className="px-4 py-3 text-xs">
                     {humanize(ev.evaluator_type)}
-                    {ev.engine_code && <p className="text-slate-500"><Code value={ev.engine_code} /> {ev.engine_version}</p>}
+                    {ev.engine_code && <p className="text-slate-500"><span title={ev.engine_code}>{engineLabel(ev.engine_code)}</span> {ev.engine_version}</p>}
                     {ev.calibration_state === 'UNCALIBRATED' && <p className="text-amber-700">Sin calibrar</p>}
                   </td>
                   <td className="px-4 py-3 text-xs">{ev.scorecard_code} v{ev.scorecard_version}</td>
@@ -403,7 +403,7 @@ function EvaluationDetailView({ id, onBack, canManage, canDispute, userId, onDon
           <StatusBadge status={d.evaluation_status} />
           <span className="font-mono font-bold">{score(d.total_score)}</span>
           {d.critical_fail_triggered && <span className="text-rose-600">Error crítico (requiere revisión humana)</span>}
-          <span className="text-xs text-slate-500">{d.scorecard_code} v{d.scorecard_version} · <Code value={d.engine_code} /> {d.engine_version}
+          <span className="text-xs text-slate-500">{d.scorecard_code} v{d.scorecard_version} · <span title={d.engine_code ?? undefined}>{engineLabel(d.engine_code)}</span> {d.engine_version}
             · {new Date(d.evaluated_at).toLocaleString()}</span>
         </div>
         {d.limitations?.length > 0 && <p className="mt-2 text-xs text-amber-700">Limitaciones: {d.limitations.map(humanize).join(', ')}</p>}

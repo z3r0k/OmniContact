@@ -345,7 +345,7 @@ export function AnalyticsPage() {
                             <td>
                               {canGovern && v.status === 'DRAFT' && v.proposed_by !== user?.userId && (
                                 <span className="flex gap-1">
-                                  <button className="rounded bg-emerald-600 px-2 py-0.5 text-white" onClick={() => {
+                                  <button className="rounded bg-emerald-700 px-2 py-0.5 text-white" onClick={() => {
                                     const reason = window.prompt('Motivo de la aprobación (mínimo 10 caracteres)');
                                     if (reason) decide.mutate({ id: v.id, action: 'approve', reason });
                                   }}>Aprobar</button>

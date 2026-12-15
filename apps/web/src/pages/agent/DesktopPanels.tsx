@@ -288,7 +288,7 @@ export function AcwPanel({ conversationId, conversationStatus, acw, onDone, disa
             </button>
             <button type="button" disabled={disabled || invalid || !acw || !resolved || m.isPending}
               onClick={() => m.mutate(text.trim().length >= 10 ? 'EDITED_ACCEPTED' : 'ACCEPTED')}
-              className="rounded-lg bg-emerald-600 px-2 py-1.5 font-semibold text-white disabled:opacity-50">
+              className="rounded-lg bg-emerald-700 px-2 py-1.5 font-semibold text-white disabled:opacity-50">
               Confirmar resumen
             </button>
             <button type="button" disabled={disabled || !acw || !resolved || m.isPending} onClick={() => m.mutate('REJECTED')}
