@@ -6,7 +6,7 @@
 -- Cobertura (cierre Fase 1, 2026-12-05: antes "100 filas por tabla"):
 --   - v_n filas (20) por tabla operativa con nombres y catálogos verosímiles
 --     en lugar de etiquetas secuenciales ("Cola #001", "param_001"...).
---   - Volumen principal en Tenant A (Acme Financial CO: 11111111-1111-1111-1111-111111111111)
+--   - Volumen principal en Tenant A (Acme Telecomunicaciones: 11111111-1111-1111-1111-111111111111)
 --     + registros aislados en Tenant B (NovaHealth MX: 22222222-2222-2222-2222-222222222222)
 --     + 3 organizaciones adicionales (sin usuarios) para el selector de tenants.
 --   - Cada persona tiene UN solo rol (decisión D-4 de la Fase 1).
@@ -57,20 +57,20 @@ DECLARE
     v_vec_tail    REAL[] := array_fill(0.001::real, ARRAY[1532]);
     v_first_names TEXT[] := ARRAY['Carlos','Sofía','Andrés','Camila','Mateo','Valentina','Sebastián','Lucía','Diego','Mariana','Alejandro','Paula','Daniel','Isabella','Nicolás','Gabriela','Juan','Natalia','Felipe','Laura'];
     v_last_names  TEXT[] := ARRAY['Gómez','Rodríguez','Martínez','López','García','Pérez','Sánchez','Ramírez','Torres','Flores','Rivera','Castro','Vargas','Mendoza','Rojas','Herrera','Morales','Ortiz','Silva','Delgado'];
-    v_intents     TEXT[] := ARRAY['REFUND_POLICY_INQUIRY','TOKEN_ACTIVATION_ISSUE','CARD_BLOCK_REQUEST','BALANCE_INQUIRY','FRAUD_CLAIM','CERTIFICATE_REQUEST','LOAN_RATE_INFO','PAYMENT_ARRANGEMENT','PASSWORD_RESET','PLAN_UPGRADE'];
-    v_intent_es   TEXT[] := ARRAY['devolución por cobro duplicado','activación del token digital','bloqueo de tarjeta por pérdida','consulta de saldo y movimientos','reclamo por transacción no reconocida','certificado tributario','tasa del crédito de libre inversión','acuerdo de pago de cuota vencida','restablecimiento de clave de la app','cambio a tarjeta Platino'];
-    v_cust_msgs   TEXT[] := ARRAY['Hola, me cobraron dos veces la misma compra en el supermercado, ¿me pueden devolver uno de los cobros?','No me llega el código para activar el token en la app nueva.','Perdí mi tarjeta débito esta mañana, necesito bloquearla ya.','Buenas tardes, ¿me pueden decir el saldo disponible de mi cuenta de ahorros?','Aparece una compra en línea que yo no hice, quiero hacer el reclamo.','Necesito el certificado tributario del año pasado para la declaración de renta.','¿Qué tasa tiene hoy el crédito de libre inversión a 36 meses?','Estoy atrasado con la cuota del crédito, ¿puedo hacer un acuerdo de pago?','Bloqueé la clave de la app por intentos fallidos, ¿cómo la restablezco?','Quisiera saber qué necesito para pasar mi tarjeta a Platino.'];
-    v_agent_msgs  TEXT[] := ARRAY['Gracias por escribirnos. Ya validamos tu identidad y radicamos la devolución; el abono se refleja en máximo 8 días hábiles.','Te enviamos un nuevo código de activación por SMS. Recuerda que vence en 5 minutos.','Listo, tu tarjeta quedó bloqueada. Puedes solicitar la reposición en la app o en cualquier oficina.','Validamos tu identidad. El saldo disponible ya aparece actualizado en la app, sección Cuentas.','Radicamos tu reclamo y bloqueamos preventivamente la tarjeta. Te daremos respuesta en máximo 15 días hábiles.','Te enviamos el certificado tributario al correo registrado. Si no lo ves, revisa la carpeta de correo no deseado.','La tasa vigente depende de tu perfil; te comparto la simulación y el enlace para solicitarlo en línea.','Podemos ofrecerte un acuerdo a 3 cuotas sin intereses de mora. ¿Deseas que lo dejemos registrado?','Te enviamos un enlace seguro para restablecer la clave. Nunca te pediremos la clave por este medio.','Revisamos tu perfil y cumples los requisitos; la nueva tarjeta llegará en 5 días hábiles.'];
-    v_lines       TEXT[] := ARRAY['Tarjetas','Créditos','Cuentas','Seguros'];
-    v_line_codes  TEXT[] := ARRAY['TAR','CRE','CTA','SEG'];
+    v_intents     TEXT[] := ARRAY['REFUND_POLICY_INQUIRY','SERVICE_OUTAGE_REPORT','TECHNICAL_VISIT_REQUEST','BILLING_INQUIRY','SIM_REPLACEMENT_REQUEST','CERTIFICATE_REQUEST','PLAN_CHANGE_REQUEST','PORTABILITY_REQUEST','PASSWORD_RESET','PLAN_UPGRADE'];
+    v_intent_es   TEXT[] := ARRAY['devolución por cobro duplicado en la factura','falla del servicio de internet hogar','agendamiento de visita técnica','consulta de factura y consumo','reposición de SIM por pérdida','certificado de servicios contratados','cambio de plan móvil','portabilidad numérica','restablecimiento de clave de la app','mejora de velocidad del internet hogar'];
+    v_cust_msgs   TEXT[] := ARRAY['Hola, en la factura de este mes me cobraron dos veces el plan, ¿me pueden devolver el cobro duplicado?','Desde ayer no tengo internet en la casa, el módem tiene la luz roja.','Necesito que un técnico venga a revisar el decodificador, no carga los canales.','Buenas tardes, ¿me pueden explicar por qué subió el valor de mi factura?','Perdí el celular esta mañana, necesito suspender la línea y pedir una SIM nueva.','Necesito un certificado de los servicios que tengo contratados para un trámite.','Quiero pasarme a un plan con más gigas, ¿qué opciones tengo?','Quiero traer mi número de otro operador, ¿cómo hago la portabilidad?','Bloqueé la clave de la app por intentos fallidos, ¿cómo la restablezco?','¿Qué necesito para subir la velocidad del internet de mi casa?'];
+    v_agent_msgs  TEXT[] := ARRAY['Gracias por escribirnos. Validamos tu identidad y radicamos la devolución del cobro duplicado; se verá como saldo a favor en tu próxima factura.','Revisamos tu servicio y hay una falla reportada en tu sector. Te avisaremos por SMS cuando se restablezca.','Agendamos la visita técnica para mañana en la mañana. El técnico se identificará con su carné.','El valor cambió porque terminó el descuento de los primeros meses. Te comparto el detalle de tu factura.','Listo, tu línea quedó suspendida. Puedes reclamar la nueva SIM en un punto de atención con tu documento.','Te enviamos el certificado al correo registrado. Si no lo ves, revisa la carpeta de correo no deseado.','Te comparto los planes disponibles; el cambio se aplica desde tu próximo corte de facturación.','Te enviamos el enlace para iniciar la portabilidad; te avisaremos por SMS cuando quede activa.','Te enviamos un enlace seguro para restablecer la clave. Nunca te pediremos la clave por este medio.','Revisamos la cobertura de tu dirección y hay planes de mayor velocidad. ¿Deseas que te enviemos la oferta?'];
+    v_lines       TEXT[] := ARRAY['Móvil','Hogar','Televisión','Empresas'];
+    v_line_codes  TEXT[] := ARRAY['MOV','HOG','TV','EMP'];
     v_ch_names    TEXT[] := ARRAY['WhatsApp','Web Chat','Voz','Correo','Voicebot'];   -- mismo orden que (i % 5) de los canales
     v_ch_codes    TEXT[] := ARRAY['WA','WEB','VOZ','MAIL','VB'];
     v_topics      TEXT[] := ARRAY['Políticas','Procedimientos','Productos','Tarifas','Normativa'];
     v_topic_codes TEXT[] := ARRAY['POL','PROC','PROD','TARIF','NORM'];
-    v_skill_codes TEXT[] := ARRAY['ESP_NEUTRO','INGLES_CONV','ATENCION_WA','ATENCION_VOZ','CORREO_FORMAL','TARJETAS_CRED','CREDITO_CONSUMO','CUENTAS_AHORRO','SEGUROS_ASOC','PREV_FRAUDE','GESTION_PQRS','RETENCION','COBRANZA_PREV','BANCA_EMPRESAS','BANCA_DIGITAL','HABEAS_DATA','CLIENTES_DIFICILES','VENTA_CRUZADA','TOKEN_DIGITAL','NORMATIVA_SFC'];
-    v_skill_names TEXT[] := ARRAY['Español neutro','Inglés conversacional','Atención por WhatsApp','Atención telefónica','Redacción de correo formal','Tarjetas de crédito','Créditos de consumo','Cuentas de ahorro','Seguros asociados','Prevención de fraude','Gestión de PQRS','Retención de clientes','Cobranza preventiva','Banca empresas','Banca digital (app y web)','Protección de datos personales','Manejo de clientes difíciles','Venta cruzada responsable','Soporte de token digital','Normativa financiera'];
+    v_skill_codes TEXT[] := ARRAY['ESP_NEUTRO','INGLES_CONV','ATENCION_WA','ATENCION_VOZ','CORREO_FORMAL','PLANES_MOVILES','INTERNET_HOGAR','TELEVISION','SOPORTE_TECNICO','PORTABILIDAD','GESTION_PQRS','RETENCION','FACTURACION','EMPRESAS_PYME','CANALES_DIGITALES','HABEAS_DATA','CLIENTES_DIFICILES','VENTA_CRUZADA','AGENDA_VISITAS','NORMATIVA_TELCO'];
+    v_skill_names TEXT[] := ARRAY['Español neutro','Inglés conversacional','Atención por WhatsApp','Atención telefónica','Redacción de correo formal','Planes móviles','Internet hogar','Televisión','Soporte técnico','Portabilidad numérica','Gestión de PQRS','Retención de clientes','Facturación','Empresas y PyME','Canales digitales (app y web)','Protección de datos personales','Manejo de clientes difíciles','Venta cruzada responsable','Agendamiento de visitas técnicas','Normativa de telecomunicaciones'];
     v_cat_codes   TEXT[] := ARRAY['CAT_QUE_01','CAT_REC_01','CAT_SUG_01','CAT_FEL_01','CAT_PET_01','CAT_QUE_02','CAT_REC_02','CAT_SUG_02','CAT_FEL_02','CAT_PET_02','CAT_QUE_03','CAT_REC_03','CAT_SUG_03','CAT_FEL_03','CAT_PET_03','CAT_QUE_04','CAT_REC_04','CAT_SUG_04','CAT_FEL_04','CAT_PET_04'];
-    v_cat_names   TEXT[] := ARRAY['Queja por mala atención en oficina','Reclamo por cobro no reconocido','Sugerencia sobre la app móvil','Felicitación a un asesor','Solicitud de certificado bancario','Queja por tiempo de espera en la línea','Reclamo por cuota de manejo','Sugerencia sobre horarios de atención','Felicitación por solución oportuna','Solicitud de paz y salvo','Queja por fallas de la app','Reclamo por intereses mal liquidados','Sugerencia sobre canales digitales','Felicitación por la app','Solicitud de extractos históricos','Queja por información incorrecta','Reclamo por reporte en centrales de riesgo','Sugerencia sobre productos','Felicitación por atención en oficina','Solicitud de cambio de fecha de pago'];
+    v_cat_names   TEXT[] := ARRAY['Queja por mala atención en punto de atención','Reclamo por cobro no reconocido en la factura','Sugerencia sobre la app móvil','Felicitación a un asesor','Solicitud de certificado de servicios','Queja por tiempo de espera en la línea','Reclamo por fallas reiteradas del internet','Sugerencia sobre horarios de visitas técnicas','Felicitación por solución oportuna','Solicitud de paz y salvo','Queja por fallas de la app','Reclamo por cobro de un equipo no entregado','Sugerencia sobre canales digitales','Felicitación por la app','Solicitud de facturas históricas','Queja por información incorrecta','Reclamo por suspensión del servicio','Sugerencia sobre planes','Felicitación por la visita técnica','Solicitud de cambio de fecha de pago'];
     v_case_desc   TEXT[] := ARRAY['El cliente solicita el documento indicado y autoriza el envío al correo registrado.','El cliente manifiesta inconformidad con la atención recibida y pide una respuesta formal.','El cliente desconoce el cargo y solicita la revisión y el reverso si procede.','El cliente propone una mejora y pide que se tenga en cuenta.','El cliente agradece la atención y destaca la gestión del equipo.'];
     v_c_first     TEXT[] := ARRAY['Andrea','Jorge','Patricia','Luis','Claudia','Ricardo','Adriana','Héctor','Mónica','Óscar','Liliana','Fernando','Diana','Javier','Carolina','Mauricio','Ángela','Hernán','Juliana','Esteban'];
     v_c_last      TEXT[] := ARRAY['Quintero','Ospina','Cárdenas','Restrepo','Salazar','Arango','Mejía','Zapata','Londoño','Cifuentes','Duarte','Benítez','Acosta','Montoya','Guerrero','Valencia','Pineda','Bermúdez','Correa','Sarmiento'];
@@ -134,7 +134,7 @@ BEGIN
            CASE WHEN t.ok THEN v_now - make_interval(days => t.ord) ELSE NULL END
     FROM (VALUES
         (1, 'clientes.acmefin.co', true), (2, 'pqrs.acmefin.co', true), (3, 'ayuda.acmefin.co', true),
-        (4, 'empresas.acmefin.co', true), (5, 'tarjetas.acmefin.co', false)
+        (4, 'empresas.acmefin.co', true), (5, 'hogar.acmefin.co', false)
     ) AS t(ord, d, ok)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
@@ -257,8 +257,8 @@ BEGIN
         (1, 'Célula WhatsApp Bogotá',       'CEL_WA_BOG',  'Atención digital por WhatsApp, sede Bogotá'),
         (2, 'Célula Voz Medellín',          'CEL_VOZ_MED', 'Línea nacional y devoluciones de llamada, sede Medellín'),
         (3, 'Retención y Fidelización',     'RETENCION',   'Clientes en riesgo de abandono y ofertas de retención'),
-        (4, 'Banca Empresas',               'BANCA_EMP',   'Atención a clientes PyME y corporativos'),
-        (5, 'Turno Nocturno',               'NOCTURNO',    'Cobertura 22:00-06:00 para fraude y bloqueos')
+        (4, 'Empresas y PyME',              'EMPRESAS',    'Atención a clientes PyME y corporativos'),
+        (5, 'Turno Nocturno',               'NOCTURNO',    'Cobertura 22:00-06:00 para fallas masivas y suspensiones')
     ) AS t(ord, name, code, descr)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
@@ -288,8 +288,8 @@ BEGIN
     INSERT INTO iam.api_clients (tenant_id, id, name, client_id, client_secret_ref, allowed_scopes, rate_limit_rpm, created_by)
     SELECT v_ta, md5('seed100-apicl-' || t.ord)::uuid, t.name, t.cid, 'sm://omnicontact/acme/api-client-' || t.cid, t.scopes, t.rpm, v_u_admin
     FROM (VALUES
-        (1, 'Core bancario — consulta de productos', 'acme-core-bancario',  ARRAY['crm:read'], 1200),
-        (2, 'Portal transaccional — radicación PQRS', 'acme-portal-pqrs',   ARRAY['cases:write','crm:read'], 600),
+        (1, 'Sistema de facturación — consulta de servicios', 'acme-facturacion',  ARRAY['crm:read'], 1200),
+        (2, 'Portal de autogestión — radicación PQRS', 'acme-portal-pqrs',   ARRAY['cases:write','crm:read'], 600),
         (3, 'Data lake corporativo — extracción diaria', 'acme-datalake',   ARRAY['conversations:read'], 300)
     ) AS t(ord, name, cid, scopes, rpm)
     ON CONFLICT (tenant_id, id) DO NOTHING;
@@ -545,8 +545,8 @@ BEGIN
         v_ta,
         md5('seed100-cseg-' || i)::uuid,
         md5('seed100-contact-a-' || i)::uuid,
-        (ARRAY['VIP_GOLD','VIP_PLATINUM','PYME_CORP','MASIVO_DIGITAL','PRIORITARIO'])[1 + (i % 5)],
-        (ARRAY['Cliente VIP Oro','Cliente VIP Platino','Empresa PyME','Masivo Digital','Atención Prioritaria'])[1 + (i % 5)],
+        (ARRAY['HOGAR_PREMIUM','POSPAGO_PLUS','PYME_CORP','PREPAGO_DIGITAL','PRIORITARIO'])[1 + (i % 5)],
+        (ARRAY['Cliente Hogar Premium','Cliente Pospago Plus','Empresa PyME','Prepago Digital','Atención Prioritaria'])[1 + (i % 5)],
         'CRM_SYNC'
     FROM generate_series(1, v_n) i
     ON CONFLICT (tenant_id, contact_id, segment_code) DO NOTHING;
@@ -1284,7 +1284,7 @@ BEGIN
         md5('seed100-aiint-' || i)::uuid,
         (ARRAY['REPLY_DRAFT','KNOWLEDGE_CARD','NEXT_BEST_ACTION','COMPLIANCE_ALERT'])[1 + (i % 4)],
         (ARRAY['Borrador de respuesta','Artículo recomendado','Siguiente mejor acción','Alerta de cumplimiento'])[1 + (i % 4)],
-        'Recuerda confirmar el código OTP y citar la política vigente para ' || v_intent_es[1 + (i % 10)],
+        'Recuerda validar la identidad del titular y citar la política vigente para ' || v_intent_es[1 + (i % 10)],
         ARRAY[md5('seed100-kver-' || i)::uuid],
         0.9200, 210 + (i % 150),
         (ARRAY['ACCEPTED','EDITED_SENT','SHOWN','DISMISSED'])[1 + (i % 4)],
@@ -1317,7 +1317,7 @@ BEGIN
         v_cat_codes[i],
         v_cat_names[i],
         (ARRAY['PETITION','COMPLAINT','CLAIM','SUGGESTION','CONGRATULATION'])[1 + (i % 5)]::cases.pqrs_type,
-        (ARRAY['Operaciones Clientes','Prevención de Fraude','Facturación','Medios de Pago','Experiencia'])[1 + (i % 5)],
+        (ARRAY['Operaciones Clientes','Soporte Técnico','Facturación','Gestión de Red','Experiencia'])[1 + (i % 5)],
         (ARRAY['LOW','MEDIUM','HIGH','URGENT'])[1 + (i % 4)]::cases.priority_level,
         md5('seed100-team-a-' || (1 + ((i - 1) % 5)))::uuid
     FROM generate_series(1, v_n) i
@@ -1370,8 +1370,8 @@ BEGIN
             v_cat_names[i],
             v_case_desc[1 + (i % 5)],
             'RC_' || lpad((1 + (i % 12))::text, 2, '0'),
-            (ARRAY['VISA_GOLD','MC_BLACK','CUENTA_AHORROS','CREDITO_LIBRE'])[1 + (i % 4)],
-            (ARRAY['Operaciones Clientes','Prevención de Fraude','Facturación','Medios de Pago'])[1 + (i % 4)],
+            (ARRAY['MOVIL_POSPAGO','INTERNET_FIJO_HOGAR','TV_HOGAR','SOLUCIONES_EMPRESA'])[1 + (i % 4)],
+            (ARRAY['Operaciones Clientes','Soporte Técnico','Facturación','Gestión de Red'])[1 + (i % 4)],
             'CO',
             md5('seed100-team-a-' || (1 + ((i - 1) % 5)))::uuid,
             md5('seed100-user-a-' || (1 + ((i - 1) % 13)))::uuid,
@@ -1415,9 +1415,9 @@ BEGIN
         'PQRS_CASE',
         md5('seed100-conv-a-' || i)::uuid,
         md5('seed100-case-' || i)::uuid,
-        (ARRAY['Confirmar bloqueo preventivo y analizar la transacción','Solicitar reverso del cobro duplicado','Actualizar datos del cliente en el core bancario','Revisar falla reportada en la app móvil'])[1 + (i % 4)],
+        (ARRAY['Confirmar suspensión preventiva de la línea y revisar el consumo','Solicitar ajuste del cobro duplicado en la factura','Actualizar datos del cliente en el sistema de facturación','Revisar falla reportada en la app móvil'])[1 + (i % 4)],
         'Requerido para dar respuesta de fondo al caso PQRS asociado.',
-        (ARRAY['Prevención de Fraude','Facturación','Operaciones Clientes','Tecnología'])[1 + (i % 4)],
+        (ARRAY['Soporte Técnico','Facturación','Operaciones Clientes','Tecnología'])[1 + (i % 4)],
         (ARRAY['LOW','MEDIUM','HIGH'])[1 + (i % 3)]::cases.priority_level,
         false,
         (ARRAY['OPEN','ASSIGNED','IN_PROGRESS','RESOLVED','CLOSED'])[1 + (i % 5)]::cases.work_item_status,
@@ -1451,7 +1451,7 @@ BEGIN
         md5('seed100-wid-' || i)::uuid,
         md5('seed100-wi-' || i)::uuid,
         (ARRAY['APPROVED','ACTION_PLAN','ESCALATED','CLOSED'])[1 + (i % 4)],
-        (ARRAY['Se aprueba el reverso','Plan de acción acordado con el área','Escalado al jefe de proceso','Cerrado con respuesta de fondo'])[1 + (i % 4)],
+        (ARRAY['Se aprueba el ajuste','Plan de acción acordado con el área','Escalado al jefe de proceso','Cerrado con respuesta de fondo'])[1 + (i % 4)],
         jsonb_build_object('etaHours', 24, 'owner', 'backoffice'),
         v_u_sup
     FROM generate_series(1, v_n) i
@@ -1519,7 +1519,7 @@ BEGIN
         md5('seed100-qaeval-' || i)::uuid,
         md5('seed100-crit-' || i)::uuid,
         round((20.0 + (i % 6))::numeric, 2), 25.00, true, false,
-        'El asesor validó la identidad con OTP antes de entregar información.',
+        'El asesor validó la identidad del titular antes de entregar información.',
         'Cumple con la rúbrica oficial.'
     FROM generate_series(1, v_n) i
     ON CONFLICT (tenant_id, evaluation_id, criterion_id) DO NOTHING;
@@ -1832,7 +1832,7 @@ BEGIN
         v_ta,
         md5('seed100-scen-' || i)::uuid,
         md5('seed100-frun-' || i)::uuid,
-        'Escenario ' || (ARRAY['base','temporada alta','campaña de tarjetas','contingencia','mayor contención del bot'])[1 + (i % 5)] || ' — semana ' || (1 + (i - 1) / 5),
+        'Escenario ' || (ARRAY['base','temporada alta','campaña de portabilidad','contingencia','mayor contención del bot'])[1 + (i % 5)] || ' — semana ' || (1 + (i - 1) / 5),
         85.00, 20, 30.00, 35.00 + (i % 20), 25.0 + (i % 15), 2.50, 48000.00 + i * 250, v_u_sup
     FROM generate_series(1, v_n) i
     ON CONFLICT (tenant_id, id) DO NOTHING;

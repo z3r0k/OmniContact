@@ -40,7 +40,7 @@ describe('F13-14 — texto enviado de una sugerencia de IA', () => {
     // Canal WEB_CHAT (los documentos de ejemplo no autorizan correo) sobre una cuenta que entrega por el worker
     return (await q(`INSERT INTO conversation.conversations (tenant_id, contact_id, channel_account_id, channel_type, status) VALUES ($1, $2, $3, 'WEB_CHAT', 'WAITING_HUMAN') RETURNING id`, [TENANT, contact, account]))[0].id;
   }
-  const ANSWERABLE = '¿Cuánto demora el reembolso por cobro duplicado en tarjeta?';
+  const ANSWERABLE = '¿Cuánto demora la devolución por cobro duplicado en la factura?';
   async function suggestion(conversationId: string, queryText = ANSWERABLE) {
     const r = await post('sup', '/api/v1/ai/answer', { conversationId, queryText, channelType: 'WEB_CHAT' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);

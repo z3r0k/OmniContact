@@ -368,6 +368,24 @@ describe('Fase 10 — sentimiento, alertas, WFM y capacitación', () => {
     expect((await q(`SELECT count(*)::int AS n FROM wfm.forecast_points WHERE forecast_run_id = $1`, [fc.body.id]))[0].n).toBe(0);
   });
 
+  it('F13-13 WFM: las conversaciones de la semilla y las sintéticas de desarrollo no entran en la historia del pronóstico', async () => {
+    const qSeed = await newQueue('SEMILLA', 'WHATSAPP');
+    await synthHistory(qSeed, 'WHATSAPP', 3);
+    const marked = await q<{ n: number }>(
+      `WITH u AS (UPDATE conversation.conversations SET data_origin = CASE WHEN extract(dow FROM started_at)::int % 2 = 0 THEN 'SEED_DEMO' ELSE 'SYNTHETIC_DEV' END
+                  WHERE queue_id = $1 RETURNING 1) SELECT count(*)::int AS n FROM u`, [qSeed]);
+    expect(marked[0].n).toBeGreaterThan(0);
+    const rb = await api(t.wfm).post('/api/v1/wfm/datasets/rebuild', { intervalMinutes: 30, queueId: qSeed });
+    expect(rb.status, JSON.stringify(rb.body)).toBe(201);
+    const actuals = await q<{ v: number }>(`SELECT COALESCE(sum(actual_volume), 0)::int AS v FROM wfm.forecast_actuals WHERE queue_id = $1`, [qSeed]);
+    expect(actuals[0].v).toBe(0);
+    // Las mismas conversaciones, ya operativas, sí cuentan
+    await q(`UPDATE conversation.conversations SET data_origin = 'OPERATIONAL' WHERE queue_id = $1`, [qSeed]);
+    await api(t.wfm).post('/api/v1/wfm/datasets/rebuild', { intervalMinutes: 30, queueId: qSeed });
+    const after = await q<{ v: number }>(`SELECT COALESCE(sum(actual_volume), 0)::int AS v FROM wfm.forecast_actuals WHERE queue_id = $1`, [qSeed]);
+    expect(after[0].v).toBe(marked[0].n);
+  });
+
   it('P10-09 WFM con histórico: backtest fuera de muestra vs baseline, puntos registrados, umbrales y pronóstico con intervalos', async () => {
     const qLong = await newQueue('LARGA', 'WEB_CHAT');
     await synthHistory(qLong, 'WEB_CHAT', 28);

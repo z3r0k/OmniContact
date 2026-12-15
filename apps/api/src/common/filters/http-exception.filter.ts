@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { DB_RETRY_AFTER_S, isDatabaseUnavailable } from '../../database/availability';
 
 /** Códigos SQLSTATE cuyo mensaje es una regla de negocio redactada por nosotros y puede mostrarse al usuario. */
 const BUSINESS_SQLSTATES = new Set(['42501', '22023', '55000', 'P0001']);
@@ -81,6 +82,23 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         title: body.title,
         status: body.status,
         detail: body.detail,
+        instance: req.url,
+        correlationId,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    // F13-15: base caída o inalcanzable → 503 con reintento sugerido, sin detalles internos.
+    if (isDatabaseUnavailable(exception)) {
+      this.logger.warn(`[${correlationId}] Base de datos no disponible: ${String((exception as PgError).code ?? 'sin código')}`);
+      res.setHeader('Retry-After', String(DB_RETRY_AFTER_S));
+      res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        type: 'https://omnicontact.dev/errors/service-unavailable',
+        title: 'ServiceUnavailable',
+        status: HttpStatus.SERVICE_UNAVAILABLE,
+        code: 'DATABASE_UNAVAILABLE',
+        detail: 'El servicio no está disponible en este momento. Intenta de nuevo en unos segundos.',
         instance: req.url,
         correlationId,
         timestamp: new Date().toISOString(),

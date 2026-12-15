@@ -1,3 +1,4 @@
+import { poolTimeouts } from '../database/availability';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { registerPoolGauges } from '../observability/metrics';
 import { guardPool } from '../database/pool-guard';
@@ -24,6 +25,7 @@ export class WorkerDb {
         max: Number(process.env.MESSAGING_DB_POOL ?? 10),
         idleTimeoutMillis: 30_000,
         application_name: 'omnicontact-worker',
+        ...poolTimeouts(), // F13-15
       });
     guardPool('worker', this.pool);
     if (!pool) registerPoolGauges('worker', this.pool);

@@ -13,7 +13,7 @@ import { MeterProvider, MetricReader } from '@opentelemetry/sdk-metrics';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { randomUUID } from 'crypto';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../src/database/database.service';
 import { Broker } from '../src/messaging/broker';
@@ -248,6 +248,44 @@ describe.skipIf(!SU_PASSWORD)('Fase 12 — resiliencia ante reinicio de PostgreS
       const again = await workerDb.query<{ ok: number }>('SELECT 1 AS ok');
       expect(again.rows[0].ok).toBe(1);
     } finally {
+      spy.mockRestore();
+      await su.end();
+      await workerDb.pool.end();
+    }
+  });
+
+  it('§22: si el servidor corta una conexión PRESTADA (transacción en curso), el proceso no cae y la consulta recibe el error', async () => {
+    const workerDb = new WorkerDb();
+    const su = new Pool({
+      host: process.env.POSTGRES_HOST ?? 'localhost', port: Number(process.env.POSTGRES_PORT ?? 5432),
+      database: process.env.POSTGRES_DB ?? 'omnicontact', user: process.env.TEST_DB_SUPERUSER ?? 'postgres', password: SU_PASSWORD, max: 1,
+    });
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((l: string) => { lines.push(String(l)); });
+    let client: PoolClient | undefined;
+    try {
+      client = await workerDb.pool.connect();
+      // Antes de §22 un cliente prestado no tenía escucha de 'error': Node terminaba el proceso (API y worker «exited»).
+      expect(client.listenerCount('error')).toBeGreaterThan(0);
+      const pid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const inFlight = client.query('SELECT pg_sleep(5)').then(() => 'ok', (e: Error & { code?: string }) => e.code ?? e.message);
+      await new Promise((r) => setTimeout(r, 200));
+      await su.query('SELECT pg_terminate_backend($1)', [pid]);
+      expect(await inFlight).not.toBe('ok');
+      for (let i = 0; i < 50 && !lines.some((l) => l.includes('db.pool_client_error')); i++) await new Promise((r) => setTimeout(r, 100));
+      const entry = JSON.parse(lines.find((l) => l.includes('db.pool_client_error'))!);
+      expect(entry).toMatchObject({ level: 'warn', component: 'database', pool: 'worker' });
+      expect(Object.keys(entry).sort()).toEqual(['code', 'component', 'event', 'level', 'pool', 'ts'].sort());
+      client.release();
+      client = undefined;
+      // Al devolverlo, el pool lo descarta y abre uno nuevo; ya ocioso no queda la escucha de «prestado».
+      const again = await workerDb.query<{ ok: number }>('SELECT 1 AS ok');
+      expect(again.rows[0].ok).toBe(1);
+      const next = await workerDb.pool.connect();
+      next.release();
+      expect(next.listeners('error').length).toBe(1); // solo la del pool para ociosos
+    } finally {
+      client?.release(true); // si una aserción falla antes, sin devolverlo `pool.end()` espera para siempre
       spy.mockRestore();
       await su.end();
       await workerDb.pool.end();

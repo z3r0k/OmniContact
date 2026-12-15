@@ -374,6 +374,20 @@ describe('Fase 5 — QA automática, cobertura, calibración y apelaciones (API,
     expect(list.body.items.find((i: any) => i.conversation_id === conv.PT)).toMatchObject({ exception_detail: expect.stringContaining('pt') });
   });
 
+  it('F13-13 QA: una conversación de la semilla o sintética no se evalúa ni entra en el denominador de cobertura', async () => {
+    const before = await api(approver).get('/api/v1/qa/dashboard');
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    await interaction('semilla', { messages: [['HUMAN_AGENT', 'Hola, ¿en qué te ayudo?'], ['CONTACT', 'Consulta general']] });
+    await interaction('sintetica', { messages: [['HUMAN_AGENT', 'Hola, ¿en qué te ayudo?'], ['CONTACT', 'Consulta general']] });
+    await q(`UPDATE conversation.conversations SET data_origin = 'SEED_DEMO' WHERE id = $1`, [conv.semilla]);
+    await q(`UPDATE conversation.conversations SET data_origin = 'SYNTHETIC_DEV' WHERE id = $1`, [conv.sintetica]);
+    const r = await runFor('semilla', 'sintetica');
+    expect(r.processed).toBe(0);
+    expect(await q(`SELECT 1 FROM qa.qa_interaction_coverage WHERE conversation_id = ANY ($1::uuid[])`, [[conv.semilla, conv.sintetica]])).toHaveLength(0);
+    const after = await api(approver).get('/api/v1/qa/dashboard');
+    expect(after.body.coverage.finished).toBe(before.body.coverage.finished);
+  });
+
   it('QA-05: conversación incompleta y criterio no aplicable; pedido de humano atendido', async () => {
     await interaction('INC', { status: 'ABANDONED', messages: [['CONTACT', 'Hola, quiero hablar con un asesor'],
       ['HUMAN_AGENT', 'Hola, buenos días, soy tu asesora.'], ['CONTACT', '¿Sigues ahí?']] });

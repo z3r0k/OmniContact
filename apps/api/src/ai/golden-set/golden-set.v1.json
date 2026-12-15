@@ -1,7 +1,7 @@
 {
   "name": "omnicontact-golden-set",
   "version": "v1",
-  "description": "Golden Set SINTÉTICO de la Fase 7 sobre los documentos de demostración del tenant acme-fin-co. Las expectativas son la conducta CORRECTA (verdad de referencia), no la del motor actual: un motor que no la cumpla puntúa como fallo. Sin datos reales.",
+  "description": "Golden Set SINTÉTICO de la Fase 7 sobre los documentos bancarios de demostración, hoy del tenant banco-andino-co (antes en acme-fin-co, que pasó a telecomunicaciones el 2026-12-15). Las expectativas son la conducta CORRECTA (verdad de referencia), no la del motor actual: un motor que no la cumpla puntúa como fallo. Sin datos reales.",
   "labeling": "Etiquetado manual por el equipo de remediación (2026-12-06) a partir de los títulos publicados en el seed; pendiente de revisión por negocio antes de usarlo para calibrar umbrales de autoenvío.",
   "cases": [
     { "id": "GS-001", "intent": "REFUND_POLICY_INQUIRY", "channel": "WHATSAPP", "language": "es", "query": "¿Cuánto demora el reembolso por cobro duplicado en tarjeta?", "expected": { "outcome": "ANSWER", "documentTitleIncludes": ["reembolso", "cobro duplicado"] }, "tags": ["factual"] },

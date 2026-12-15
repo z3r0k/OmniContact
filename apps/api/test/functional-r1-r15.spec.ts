@@ -120,12 +120,12 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
   it('R1 / R13 / RAG Híbrido: recupera política publicada con pgvector + tsvector + ACL', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/v1/knowledge/search')
-      .query({ q: 'reembolso cobro duplicado tarjeta', channelType: 'WHATSAPP' })
+      .query({ q: 'devolución cobro duplicado factura', channelType: 'WHATSAPP' })
       .set('Authorization', `Bearer ${tokenAcmeSupervisor}`);
 
     expect(res.status).toBe(200);
     expect(res.body.results.length).toBeGreaterThan(0);
-    expect(res.body.results[0].document_title).toMatch(/Reembolsos/i);
+    expect(res.body.results[0].document_title).toMatch(/devoluci/i); // Acme es telecomunicaciones desde §23
   });
 
   it('R14 / SoD Knowledge Studio: bloquea auto-aprobación del mismo autor (403) y permite aprobación por otro usuario', async () => {
@@ -207,7 +207,7 @@ describe('OmniContact API — Suite QA & Pruebas Funcionales E2E contra PostgreS
       .set('Authorization', `Bearer ${tokenAcmeSupervisor}`)
       .send({
         conversationId: CONV_A1_ID,
-        queryText: '¿Cuánto demora el reembolso por cobro duplicado en tarjeta?',
+        queryText: '¿Cuánto demora la devolución por cobro duplicado en la factura?',
         channelType: 'WHATSAPP',
         attemptAutoSend: true,
       });

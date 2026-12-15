@@ -30,6 +30,9 @@ export default defineConfig({
     // explícita y apuntando a un broker desechable. Sin ella, las pruebas con broker se omiten.
     env: {
       WS_SESSION_RECHECK_MS: process.env.WS_SESSION_RECHECK_MS ?? '2000',
+      // M26-004: cada archivo levanta su propia API; con el contador compartido toda la suite (misma IP) agotaría
+      // los cupos. La suite general cuenta en memoria; rate-limit-shared.spec.ts prueba el contador compartido.
+      RATE_LIMIT_STORE: process.env.RATE_LIMIT_STORE ?? 'memory',
       RABBITMQ_URL: process.env.RABBITMQ_TEST_URL ?? '',
       KNOWLEDGE_STORE_DIR: knowledgeStoreDir,
       KNOWLEDGE_STORE_KEY: knowledgeStoreKey,

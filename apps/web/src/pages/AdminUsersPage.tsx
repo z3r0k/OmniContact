@@ -226,8 +226,7 @@ export function AdminUsersPage() {
           <Shield className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
             Estás en modo consulta. Por seguridad,
-            crear usuarios o cambiar roles solo lo puede hacer un <strong>Administrador</strong> (ej.{' '}
-            <code className="font-mono">admin@acmefin.co</code>).
+            crear usuarios o cambiar roles solo lo puede hacer un <strong>Administrador</strong> de la organización.
           </span>
         </div>
       )}
@@ -285,7 +284,7 @@ export function AdminUsersPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="andrea.morales@acmefin.co"
+                placeholder="nombre.apellido@empresa.com"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>

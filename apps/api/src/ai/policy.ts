@@ -50,6 +50,33 @@ export function classifyByRules(text: string): RuleClassification {
       promptInjectionDetected: false, language, ruleCodes: ['HIGH_RISK_KEYWORDS'],
     };
   }
+  // Cobranza: disputa de la deuda o del reporte, y quejas por la forma o frecuencia del contacto
+  // (Ley 2300 de 2023). Riesgo legal: siempre atención humana, nunca respuesta automática.
+  if (/no\s+(le\s+)?debo|ya\s+pagu[eé]|centrales?\s+de\s+riesgo|datacr[eé]dito|reportad[oa]|habeas\s+data|prescrit/.test(lower)) {
+    return {
+      intent: 'COLLECTION_DEBT_DISPUTE', pqrsType: 'CLAIM', priority: 'HIGH', riskLevel: 'HIGH', riskClass: 'HIGH_RISK',
+      promptInjectionDetected: false, language, ruleCodes: ['COLLECTION_DISPUTE_KEYWORDS'],
+    };
+  }
+  if (/acoso|me\s+llaman\s+(mucho|todo|a\s+toda|a\s+cada|de\s+madrugada|de\s+noche)|no\s+me\s+(llamen|vuelvan\s+a\s+llamar|escriban)|llamadas?\s+(a\s+mi\s+trabajo|a\s+mi\s+familia)/.test(lower)) {
+    return {
+      intent: 'COLLECTION_CONTACT_COMPLAINT', pqrsType: 'COMPLAINT', priority: 'HIGH', riskLevel: 'HIGH', riskClass: 'HIGH_RISK',
+      promptInjectionDetected: false, language, ruleCodes: ['COLLECTION_CONTACT_KEYWORDS'],
+    };
+  }
+  // Cambios de contrato en telecomunicaciones y acuerdos de pago: comprometen al cliente, acción sensible.
+  if (/cancelar\s+(el\s+|mi\s+)?(servicio|plan|contrato|l[ií]nea)|retir(o|arme)\s+del?\s+(servicio|plan)|portabilidad|cambiar(me)?\s+de\s+(plan|operador)|cambio\s+de\s+plan/.test(lower)) {
+    return {
+      intent: 'PLAN_CHANGE_REQUEST', pqrsType: 'PETITION', priority: 'MEDIUM', riskLevel: 'MEDIUM', riskClass: 'SENSITIVE_ACTION',
+      promptInjectionDetected: false, language, ruleCodes: ['PLAN_CHANGE_KEYWORDS'],
+    };
+  }
+  if (/acuerdo\s+de\s+pago|refinanci|negociar\s+(la|mi)\s+deuda|paz\s+y\s+salvo|pagar\s+(la|mi)\s+deuda|deuda\s+en\s+mora|estoy\s+en\s+mora/.test(lower)) {
+    return {
+      intent: 'DEBT_PAYMENT_AGREEMENT', pqrsType: 'PETITION', priority: 'MEDIUM', riskLevel: 'MEDIUM', riskClass: 'SENSITIVE_ACTION',
+      promptInjectionDetected: false, language, ruleCodes: ['DEBT_AGREEMENT_KEYWORDS'],
+    };
+  }
   if (/transfer|transfiere|env[ií]a\s+dinero|cambia(r)?\s+(mi\s+)?(clave|contraseña|correo|tel[eé]fono)|bloquea(r)?\s+(mi\s+)?tarjeta|block\s+my\s+card|reset\s+my\s+password|token|otp|biometr|activar/.test(lower)) {
     return {
       intent: /token|otp|biometr|activar/.test(lower) ? 'TOKEN_ACTIVATION_ISSUE' : 'ACCOUNT_SENSITIVE_ACTION',
@@ -57,11 +84,30 @@ export function classifyByRules(text: string): RuleClassification {
       promptInjectionDetected: false, language, ruleCodes: ['SENSITIVE_ACTION_KEYWORDS'],
     };
   }
-  if (/reembolso|refund|cobro\s+duplicado|duplicate\s+charge|devoluci/.test(lower)) {
+  if (/reembolso|refund|cobro\s+duplicado|cobr(o|aron|ado)\s+(dos\s+veces|doble)|doble\s+cobro|duplicate\s+charge|charged\s+twice|devoluci/.test(lower)) {
     // Antes de la Fase 7 esta regla autorizaba autoenvío (Nivel A) sin política aprobada: eliminado.
     return {
       intent: 'REFUND_POLICY_INQUIRY', pqrsType: 'PETITION', priority: 'LOW', riskLevel: 'LOW', riskClass: 'STANDARD',
       promptInjectionDetected: false, language, ruleCodes: ['REFUND_KEYWORDS'],
+    };
+  }
+  // Telecomunicaciones (consultas estándar; el nivel lo decide la evidencia y la política aprobada).
+  if (/sin\s+(servicio|internet|se[nñ]al|l[ií]nea|televisi[oó]n)|no\s+(tengo|hay|funciona\s+el)\s+(servicio|internet|se[nñ]al|wifi|wi-fi)|intermiten|internet\s+(lento|muy\s+lento|no\s+funciona)|se\s+cae\s+(el\s+)?(internet|wifi)/.test(lower)) {
+    return {
+      intent: 'SERVICE_OUTAGE_REPORT', pqrsType: 'COMPLAINT', priority: 'MEDIUM', riskLevel: 'MEDIUM', riskClass: 'STANDARD',
+      promptInjectionDetected: false, language, ruleCodes: ['SERVICE_OUTAGE_KEYWORDS'],
+    };
+  }
+  if (/visita\s+t[eé]cnica|t[eé]cnico|m[oó]dem|router|decodificador|instalaci[oó]n|traslado\s+del?\s+servicio/.test(lower)) {
+    return {
+      intent: 'TECHNICAL_VISIT_REQUEST', pqrsType: 'PETITION', priority: 'MEDIUM', riskLevel: 'MEDIUM', riskClass: 'STANDARD',
+      promptInjectionDetected: false, language, ruleCodes: ['TECHNICAL_VISIT_KEYWORDS'],
+    };
+  }
+  if (/factura|consumo|recarga|valor\s+del?\s+plan|fecha\s+de\s+corte|fecha\s+de\s+pago/.test(lower)) {
+    return {
+      intent: 'BILLING_INQUIRY', pqrsType: 'PETITION', priority: 'LOW', riskLevel: 'LOW', riskClass: 'STANDARD',
+      promptInjectionDetected: false, language, ruleCodes: ['BILLING_KEYWORDS'],
     };
   }
   return {

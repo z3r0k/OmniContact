@@ -18,7 +18,14 @@ BEGIN
             ('11111111-1111-1111-1111-111111111111'::uuid, 'seguridad@acmefin.co',    'Ricardo Salcedo',  'SECURITY_OFFICER', 'Oficial de Seguridad de la Información', 'ACME-006', 'es-CO', 'America/Bogota'),
             ('11111111-1111-1111-1111-111111111111'::uuid, 'auditor@acmefin.co',      'Marcela Quiroga',  'AUDITOR',          'Auditora Interna',                       'ACME-007', 'es-CO', 'America/Bogota'),
             ('22222222-2222-2222-2222-222222222222'::uuid, 'seguridad@novahealth.mx', 'Arturo Villaseñor', 'SECURITY_OFFICER', 'Oficial de Seguridad de la Información', 'NOVA-003', 'es-MX', 'America/Mexico_City'),
-            ('22222222-2222-2222-2222-222222222222'::uuid, 'auditor@novahealth.mx',   'Lorena Treviño',   'AUDITOR',          'Auditora Interna',                       'NOVA-004', 'es-MX', 'America/Mexico_City')
+            ('22222222-2222-2222-2222-222222222222'::uuid, 'auditor@novahealth.mx',   'Lorena Treviño',   'AUDITOR',          'Auditora Interna',                       'NOVA-004', 'es-MX', 'America/Mexico_City'),
+            -- Organizaciones por vertical (database/dev/11_seed_vertical_tenants.sql)
+            ('33333333-1111-1111-1111-111111111111'::uuid, 'seguridad@bancoandino.test',      'Gustavo Lozano',   'SECURITY_OFFICER', 'Oficial de Seguridad de la Información', 'BAND-006', 'es-CO', 'America/Bogota'),
+            ('33333333-1111-1111-1111-111111111111'::uuid, 'auditor@bancoandino.test',        'Viviana Ríos',     'AUDITOR',          'Auditora Interna',                       'BAND-007', 'es-CO', 'America/Bogota'),
+            ('44444444-1111-1111-1111-111111111111'::uuid, 'seguridad@bancosabana.test',      'Rodrigo Peña',     'SECURITY_OFFICER', 'Oficial de Seguridad de la Información', 'BSAB-006', 'es-CO', 'America/Bogota'),
+            ('44444444-1111-1111-1111-111111111111'::uuid, 'auditor@bancosabana.test',        'Sandra Uribe',     'AUDITOR',          'Auditora Interna',                       'BSAB-007', 'es-CO', 'America/Bogota'),
+            ('55555555-1111-1111-1111-111111111111'::uuid, 'seguridad@recaudospacifico.test', 'Álvaro Caicedo',   'SECURITY_OFFICER', 'Oficial de Seguridad de la Información', 'RPAC-006', 'es-CO', 'America/Bogota'),
+            ('55555555-1111-1111-1111-111111111111'::uuid, 'auditor@recaudospacifico.test',   'Yolanda Mosquera', 'AUDITOR',          'Auditora Interna',                       'RPAC-007', 'es-CO', 'America/Bogota')
         ) AS v(tenant_id, email, full_name, role_code, job_title, employee_code, locale, tz)
     LOOP
         IF NOT EXISTS (SELECT 1 FROM platform.tenants WHERE id = r.tenant_id) THEN

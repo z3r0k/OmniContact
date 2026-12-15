@@ -4,6 +4,7 @@ import { MessagingLogger } from '../messaging/log';
 import { WorkerDb } from '../messaging/worker-db';
 import { CoverageException, SemanticEngine, evaluateInteraction, precheck } from './evaluator';
 import { loadEvidence, persistEvaluation, selectPublishedScorecard } from './evidence';
+import { isOperationalConversation } from '../common/data-origin';
 
 const DEFAULT_ELIGIBLE = ['RESOLVED', 'CLOSED', 'ABANDONED'];
 
@@ -59,6 +60,7 @@ export class QaPipeline {
          FROM conversation.conversations cv
          LEFT JOIN qa.qa_interaction_coverage cov ON cov.tenant_id = cv.tenant_id AND cov.conversation_id = cv.id
         WHERE cv.status::text = ANY ($1::text[])
+          AND ${isOperationalConversation('cv')}
           AND (cov.conversation_id IS NULL OR cov.auto_status = 'PENDING'
                OR (cov.exception_retryable AND ($3::uuid[] IS NOT NULL OR cov.last_attempt_at < $2)))
           AND ($3::uuid[] IS NULL OR cv.id = ANY ($3::uuid[]))

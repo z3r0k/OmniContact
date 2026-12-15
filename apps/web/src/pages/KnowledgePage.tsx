@@ -139,8 +139,8 @@ export function KnowledgePage() {
   const { user } = useAuth();
   const canEdit = can(user, 'knowledge.documents.edit');
   const canPublish = can(user, 'knowledge.documents.publish');
-  const [ragQuery, setRagQuery] = useState('reembolso cobro duplicado tarjeta');
-  const [ragSubmitted, setRagSubmitted] = useState('reembolso cobro duplicado tarjeta');
+  const [ragQuery, setRagQuery] = useState('devolución por cobro duplicado');
+  const [ragSubmitted, setRagSubmitted] = useState('devolución por cobro duplicado');
   const [panel, setPanel] = useState<'none' | 'markdown' | 'upload'>('none');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');

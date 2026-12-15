@@ -16,6 +16,7 @@ import {
 import {
   CAPACITY_ENGINE_VERSION, measureConcurrency, measureHandleTime, measureShrinkage, requiredAgents,
 } from '../../wfm/capacity';
+import { isOperationalConversation } from '../../common/data-origin';
 
 /**
  * Fase 10 — Forecasting y WFM sobre históricos reales (M20/P10; Blueprint §11).
@@ -125,6 +126,7 @@ export class WfmService {
                   date_bin(make_interval(mins => $1), cv.started_at AT TIME ZONE $2, TIMESTAMP '2000-01-01') AS local_start
              FROM conversation.conversations cv
             WHERE (cv.started_at AT TIME ZONE $2)::date BETWEEN $3::date AND $4::date
+              AND ${isOperationalConversation('cv')}
               AND ($5::uuid IS NULL OR cv.queue_id = $5)),
          -- Por cola (solo conversaciones con cola) y, en la reconstrucción completa, el total del canal (queue_id NULL,
          -- incluye las conversaciones sin cola). Así un pronóstico sin cola tiene su propio segmento.

@@ -149,8 +149,8 @@ export function AdminRolesPage() {
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <Shield className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            Solo un <strong>Administrador</strong> (ej. <code className="font-mono">admin@acmefin.co</code>)
-            pueden crear roles o guardar cambios de permisos.
+            Solo un <strong>Administrador</strong> de la organización
+            puede crear roles o guardar cambios de permisos.
           </span>
         </div>
       )}

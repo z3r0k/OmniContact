@@ -614,6 +614,9 @@ describe.skipIf(!RABBIT)('Fase 2 — Mensajería confiable (PostgreSQL + RabbitM
     const item = (inv.body.items as Array<Record<string, unknown>>).find((i) => i.id === legacyId)!;
     expect(item.legacy).toBe(true);
     expect(item).not.toHaveProperty('payload');
+    // §22: el evento es sintético y por diseño nunca se publica; si queda, las pruebas de carga que corren después
+    // sobre la misma base lo cuentan como pendiente («drenaje quedan 1»). Se borra al terminar.
+    await q('DELETE FROM integration.outbox_events WHERE id = $1', [legacyId]);
   });
 
   it('MSG-12: backlog atascado → alerta (log + aviso a quien opera la mensajería), sin depender del bus', async () => {

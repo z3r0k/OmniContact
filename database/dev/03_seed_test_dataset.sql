@@ -1,6 +1,6 @@
 -- ============================================================================
 -- OMNICONTACT AI CONTACT CENTER — SET DE DATOS DE PRUEBA MULTI-TENANT (IDEMPOTENTE)
--- Crea 2 tenants aislados (Acme Financial Colombia + NovaHealth México) con
+-- Crea 2 tenants aislados (Acme Telecomunicaciones Colombia + NovaHealth México) con
 -- datos realistas en los 16 schemas de dominio para exploración en DBeaver
 -- y validación de reglas de negocio, RAG híbrido (pgvector), RLS y KPIs.
 -- ============================================================================
@@ -137,7 +137,7 @@ BEGIN
     -- ========================================================================
     INSERT INTO platform.tenants (id, slug, legal_name, display_name, status, default_timezone, default_locale, country_code, industry, data_residency_region, encryption_key_ref)
     VALUES
-        (v_tenant_a, 'acme-fin-co',    'Acme Financial Colombia S.A.S.', 'Acme Financial CO', 'ACTIVE', 'America/Bogota',      'es-CO', 'CO', 'FINTECH',    'us-east-1', 'kms://projects/omnicontact/keys/tenant-acme-co'),
+        (v_tenant_a, 'acme-fin-co',    'Acme Telecomunicaciones Colombia S.A.S.', 'Acme Telecomunicaciones', 'ACTIVE', 'America/Bogota', 'es-CO', 'CO', 'TELCO',    'us-east-1', 'kms://projects/omnicontact/keys/tenant-acme-co'),
         (v_tenant_b, 'nova-health-mx', 'NovaHealth México S.A. de C.V.', 'NovaHealth MX',     'ACTIVE', 'America/Mexico_City', 'es-MX', 'MX', 'HEALTHCARE', 'us-east-1', 'kms://projects/omnicontact/keys/tenant-nova-mx')
     ON CONFLICT (id) DO NOTHING;
 
@@ -231,7 +231,7 @@ BEGIN
     INSERT INTO iam.teams (tenant_id, id, name, code, supervisor_user_id)
     VALUES
         (v_tenant_a, v_team_a_support, 'Soporte Omnicanal N1', 'SOPORTE_N1', v_u_a_supervisor),
-        (v_tenant_a, v_team_a_pqrs,    'Gestión PQRS y Disputas', 'PQRS_FIN', v_u_a_supervisor)
+        (v_tenant_a, v_team_a_pqrs,    'Gestión PQRS y Reclamos de Servicio', 'PQRS_TEL', v_u_a_supervisor)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO iam.team_members (tenant_id, team_id, user_id, team_role)
@@ -265,7 +265,7 @@ BEGIN
     INSERT INTO workforce.skills (tenant_id, id, code, name, category)
     VALUES
         (v_tenant_a, v_skill_a_es,   'LANG_ES_CO', 'Español Colombia',    'LANGUAGE'),
-        (v_tenant_a, v_skill_a_pqrs, 'FIN_PQRS',   'PQRS y Disputas Tarjeta', 'COMPLIANCE')
+        (v_tenant_a, v_skill_a_pqrs, 'TEL_PQRS',   'PQRS de Servicios Móviles y Hogar', 'COMPLIANCE')
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO workforce.user_skills (tenant_id, user_id, skill_id, proficiency_level, is_certified)
@@ -334,7 +334,7 @@ BEGIN
 
     INSERT INTO crm.contact_segments (tenant_id, contact_id, segment_code, segment_name)
     VALUES
-        (v_tenant_a, v_contact_a1, 'VIP_GOLD',   'Cliente VIP Oro'),
+        (v_tenant_a, v_contact_a1, 'HOGAR_PREMIUM', 'Cliente Hogar Premium'),
         (v_tenant_a, v_contact_a3, 'PYME_CORP',  'Empresa PyME'),
         (v_tenant_b, v_contact_b1, 'PLAN_PLUS',  'Plan Salud Plus')
     ON CONFLICT (tenant_id, contact_id, segment_code) DO NOTHING;
@@ -351,17 +351,17 @@ BEGIN
     -- 6. KNOWLEDGE STUDIO, CICLO DE VIDA SoD Y EMBEDDINGS PGVECTOR
     -- ========================================================================
     INSERT INTO knowledge.knowledge_categories (tenant_id, id, code, name)
-    VALUES (v_tenant_a, v_kcat_a_pol, 'POL_TARJETAS', 'Políticas de Tarjetas y Reembolsos')
+    VALUES (v_tenant_a, v_kcat_a_pol, 'POL_FACTURACION', 'Políticas de Facturación y Devoluciones')
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO knowledge.knowledge_collections (tenant_id, id, code, name, owner_user_id)
-    VALUES (v_tenant_a, v_kcol_a_sop, 'COL_SOPORTE_FIN', 'Base Oficial Soporte Financiero', v_u_a_supervisor)
+    VALUES (v_tenant_a, v_kcol_a_sop, 'COL_SOPORTE_TEL', 'Base Oficial Soporte Móvil y Hogar', v_u_a_supervisor)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO knowledge.knowledge_documents (tenant_id, id, collection_id, category_id, document_code, title, document_type, owner_id, created_by)
     VALUES
-        (v_tenant_a, v_kdoc_a1, v_kcol_a_sop, v_kcat_a_pol, 'DOC-POL-REEMBOLSO-01', 'Política Oficial de Reembolsos y Disputas de Tarjeta', 'POLICY',    v_u_a_supervisor, v_u_a_kb_editor),
-        (v_tenant_a, v_kdoc_a2, v_kcol_a_sop, v_kcat_a_pol, 'DOC-PROC-TOKEN-02',    'Procedimiento de Activación de Token Digital',         'PROCEDURE', v_u_a_supervisor, v_u_a_kb_editor)
+        (v_tenant_a, v_kdoc_a1, v_kcol_a_sop, v_kcat_a_pol, 'DOC-POL-DEVOLUCION-01', 'Política Oficial de Devoluciones y Reclamos de Facturación', 'POLICY',    v_u_a_supervisor, v_u_a_kb_editor),
+        (v_tenant_a, v_kdoc_a2, v_kcol_a_sop, v_kcat_a_pol, 'DOC-PROC-INTERNET-02',    'Procedimiento de Diagnóstico de Fallas de Internet Hogar',         'PROCEDURE', v_u_a_supervisor, v_u_a_kb_editor)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     -- Versión 1 del Doc 1: creada por kb_editor, aprobada y publicada por supervisor (SoD)
@@ -372,12 +372,12 @@ BEGIN
             allowed_roles, allowed_channels, valid_from, status, approval_status,
             content_markdown, embedding_model_version, created_by
         ) VALUES (
-            v_tenant_a, v_kver_a1, v_kdoc_a1, 1, 'politica_reembolsos_2026.pdf', 'application/pdf',
-            's3://acme-kb/politica_reembolsos_2026.pdf', encode(digest('politica_reembolsos_2026_v1', 'sha256'), 'hex'),
-            'Política Oficial de Reembolsos y Disputas de Tarjeta', 'POLICY', v_u_a_supervisor, v_kcat_a_pol,
+            v_tenant_a, v_kver_a1, v_kdoc_a1, 1, 'politica_devoluciones_facturacion_2026.pdf', 'application/pdf',
+            's3://acme-kb/politica_devoluciones_facturacion_2026.pdf', encode(digest('politica_devoluciones_facturacion_2026_v1', 'sha256'), 'hex'),
+            'Política Oficial de Devoluciones y Reclamos de Facturación', 'POLICY', v_u_a_supervisor, v_kcat_a_pol,
             ARRAY['AGENT', 'SUPERVISOR', 'AI_BOT'], ARRAY['WHATSAPP', 'WEB_CHAT', 'TELEPHONY']::channel.channel_type[],
             v_now - interval '5 days', 'DRAFT', 'SUBMITTED',
-            '# Política de Reembolsos\nLos reembolsos por cobro duplicado en tarjeta se abonan en un plazo máximo de 5 días hábiles tras validar el comprobante. Para disputas por fraude el bloqueo preventivo es inmediato.',
+            '# Política de Devoluciones\nLos cobros duplicados en la factura se devuelven como saldo a favor en un plazo máximo de 5 días hábiles tras validar el soporte. Si el cliente desconoce un cargo, se suspende el cobro en disputa mientras se revisa.',
             'text-embedding-004', v_u_a_kb_editor
         );
 
@@ -402,12 +402,12 @@ BEGIN
             allowed_roles, allowed_channels, valid_from, status, approval_status,
             content_markdown, embedding_model_version, created_by
         ) VALUES (
-            v_tenant_a, v_kver_a2, v_kdoc_a2, 1, 'guia_token_digital.md', 'text/markdown',
-            's3://acme-kb/guia_token_digital.md', encode(digest('guia_token_digital_v1', 'sha256'), 'hex'),
-            'Procedimiento de Activación de Token Digital', 'PROCEDURE', v_u_a_supervisor, v_kcat_a_pol,
+            v_tenant_a, v_kver_a2, v_kdoc_a2, 1, 'guia_diagnostico_internet_hogar.md', 'text/markdown',
+            's3://acme-kb/guia_diagnostico_internet_hogar.md', encode(digest('guia_diagnostico_internet_hogar_v1', 'sha256'), 'hex'),
+            'Procedimiento de Diagnóstico de Fallas de Internet Hogar', 'PROCEDURE', v_u_a_supervisor, v_kcat_a_pol,
             ARRAY['AGENT', 'SUPERVISOR', 'AI_BOT'], ARRAY['WHATSAPP', 'WEB_CHAT']::channel.channel_type[],
             v_now - interval '5 days', 'DRAFT', 'SUBMITTED',
-            '# Activación de Token Digital\nIngresa a la App Móvil, selecciona Seguridad > Token Digital y valida tu identidad con biometría o código OTP enviado a tu celular registrado.',
+            '# Diagnóstico de Internet Hogar\nEn la App Móvil, sección Mis Servicios > Diagnóstico, revisa el estado del módem; si la luz de internet está en rojo, reinícialo y, si la falla continúa, agenda una visita técnica.',
             'text-embedding-004', v_u_a_kb_editor
         );
 
@@ -419,14 +419,14 @@ BEGIN
     -- Chunks semánticos + embeddings 1536d deterministas
     INSERT INTO knowledge.document_chunks (tenant_id, id, document_id, document_version_id, chunk_index, section_title, content_text, token_count, page_number, allowed_roles, allowed_channels)
     VALUES
-        (v_tenant_a, v_kchk_a1_1, v_kdoc_a1, v_kver_a1, 0, 'Plazos de Reembolso por Cobro Duplicado',
-         'Los reembolsos por cobro duplicado en tarjeta de crédito o débito se procesan y abonan en un plazo máximo de 5 días hábiles una vez validado el comprobante de transacción.',
+        (v_tenant_a, v_kchk_a1_1, v_kdoc_a1, v_kver_a1, 0, 'Plazos de Devolución por Cobro Duplicado',
+         'Los cobros duplicados en la factura de servicios móviles u hogar se devuelven como saldo a favor en un plazo máximo de 5 días hábiles una vez validado el soporte de pago.',
          42, 1, ARRAY['AGENT', 'SUPERVISOR', 'AI_BOT'], ARRAY['WHATSAPP', 'WEB_CHAT', 'TELEPHONY']::channel.channel_type[]),
-        (v_tenant_a, v_kchk_a1_2, v_kdoc_a1, v_kver_a1, 1, 'Disputas por Transacciones No Reconocidas',
-         'Ante cualquier disputa por fraude o transacción no reconocida con tarjeta, se debe realizar bloqueo preventivo inmediato y radicar reclamo formal PQRS con plazo legal de 15 días hábiles.',
+        (v_tenant_a, v_kchk_a1_2, v_kdoc_a1, v_kver_a1, 1, 'Reclamos por Cargos No Reconocidos en la Factura',
+         'Ante cualquier cargo no reconocido en la factura, se suspende el cobro en disputa y se radica reclamo formal PQRS; el plazo de respuesta lo fija la política SLA vigente.',
          45, 2, ARRAY['AGENT', 'SUPERVISOR', 'AI_BOT'], ARRAY['WHATSAPP', 'WEB_CHAT', 'TELEPHONY']::channel.channel_type[]),
-        (v_tenant_a, v_kchk_a2_1, v_kdoc_a2, v_kver_a2, 0, 'Pasos para Activar el Token Digital',
-         'Para activar el token digital ingresa a la App Móvil Acme, ve al menú Seguridad, elige Token Digital y confirma mediante código OTP o validación biométrica.',
+        (v_tenant_a, v_kchk_a2_1, v_kdoc_a2, v_kver_a2, 0, 'Pasos para Diagnosticar el Internet Hogar',
+         'Para diagnosticar el internet hogar ingresa a la App Móvil Acme, ve a Mis Servicios, elige Diagnóstico y sigue los pasos de reinicio del módem antes de agendar una visita técnica.',
          38, 1, ARRAY['AGENT', 'SUPERVISOR', 'AI_BOT'], ARRAY['WHATSAPP', 'WEB_CHAT']::channel.channel_type[])
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
@@ -503,7 +503,7 @@ BEGIN
         started_at, first_response_at, queued_at, assigned_at, resolved_at, closed_at, last_message_at
     ) VALUES (
         v_tenant_a, v_conv_a2, v_contact_a2, v_acc_a_web, 'WEB_CHAT', 'CLOSED', 'MEDIUM', v_queue_a_wa,
-        v_u_a_agent, v_ai_agent_a, 'TOKEN_ACTIVATION_ISSUE', 'STANDARD', true,
+        v_u_a_agent, v_ai_agent_a, 'SERVICE_OUTAGE_REPORT', 'STANDARD', true,
         true, false, true, true, 1,
         240, 15, 45, 22, 45, true,
         v_now - interval '2 hours', v_now - interval '1 hour 59 minutes', v_now - interval '1 hour 58 minutes', v_now - interval '1 hour 57 minutes', v_now - interval '1 hour 50 minutes', v_now - interval '1 hour 49 minutes', v_now - interval '1 hour 50 minutes'
@@ -530,7 +530,7 @@ BEGIN
         detected_intent, intent_complexity, wait_duration_sec, sla_target_sec, sla_met, started_at
     ) VALUES (
         v_tenant_a, v_conv_a4, v_contact_a1, v_acc_a_wa, 'WHATSAPP', 'ABANDONED', 'LOW', v_queue_a_wa,
-        'BALANCE_INQUIRY', 'SIMPLE', 190, 45, false, v_now - interval '1 hour'
+        'BILLING_INQUIRY', 'SIMPLE', 190, 45, false, v_now - interval '1 hour'
     )
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
@@ -559,7 +559,7 @@ BEGIN
             v_tenant_a, v_ai_int_a1, v_conv_a1, v_ai_agent_a, v_ai_ag_v1_a, v_dep_a_llm,
             v_ai_prompt_v1_a, 'policy-v2.0', 'REFUND_POLICY_INQUIRY', 'LOW', 'LEVEL_A_AUTO_SEND', 'AUTO_SEND',
             true,
-            'De acuerdo con nuestra Política Oficial de Reembolsos, el abono por cobro duplicado en tarjeta se realiza en un máximo de 5 días hábiles tras validar el comprobante.',
+            'De acuerdo con nuestra Política Oficial de Devoluciones, el cobro duplicado en la factura se devuelve como saldo a favor en un máximo de 5 días hábiles tras validar el soporte.',
             '{"retrievalTop1": 0.94, "lexicalMatch": true}'::jsonb, 0.9600, true,
             false, true, false, 620, 110, 480, 0.001325
         );
@@ -570,8 +570,8 @@ BEGIN
             retrieval_score, rerank_score, grounding_verified, acl_verified
         ) VALUES (
             v_tenant_a, v_ai_int_a1, v_kdoc_a1, v_kver_a1, v_kchk_a1_1,
-            1, 'Plazos de Reembolso por Cobro Duplicado', 'Página 1',
-            'Los reembolsos por cobro duplicado en tarjeta de crédito o débito se procesan y abonan en un plazo máximo de 5 días hábiles...',
+            1, 'Plazos de Devolución por Cobro Duplicado', 'Página 1',
+            'Los cobros duplicados en la factura de servicios móviles u hogar se devuelven como saldo a favor en un plazo máximo de 5 días hábiles...',
             0.94500, 0.97200, true, true
         );
 
@@ -597,9 +597,9 @@ BEGIN
             human_approval_required, auto_send_allowed, auto_sent, input_tokens, output_tokens, latency_ms, cost_estimate_usd
         ) VALUES (
             v_tenant_a, v_ai_int_a2, v_conv_a2, v_ai_agent_a, v_ai_ag_v1_a, v_dep_a_llm,
-            v_ai_prompt_v1_a, 'policy-v2.0', 'TOKEN_ACTIVATION_ISSUE', 'MEDIUM', 'LEVEL_B_ASSISTED', 'HANDOFF_HUMAN',
+            v_ai_prompt_v1_a, 'policy-v2.0', 'SERVICE_OUTAGE_REPORT', 'MEDIUM', 'LEVEL_B_ASSISTED', 'HANDOFF_HUMAN',
             true,
-            'El cliente reporta fallo biométrico al activar token digital; se recomienda transferencia a asesor con verificación OTP.',
+            'El cliente reporta que el internet hogar no funciona tras reiniciar el módem; se recomienda transferir a soporte técnico para agendar visita.',
             0.8800, true, true, false, false, 780, 95, 530, 0.001450
         );
     END IF;
@@ -607,18 +607,18 @@ BEGIN
     -- Mensajes particionados (Tenant A y Tenant B)
     IF NOT EXISTS (SELECT 1 FROM conversation.messages WHERE tenant_id = v_tenant_a AND conversation_id = v_conv_a1) THEN
         INSERT INTO conversation.messages (tenant_id, conversation_id, channel_account_id, channel_type, direction, sender_type, sender_contact_id, body_text, sent_at, created_at)
-        VALUES (v_tenant_a, v_conv_a1, v_acc_a_wa, 'WHATSAPP', 'INBOUND', 'CONTACT', v_contact_a1, 'Hola, tuve un cobro duplicado en mi tarjeta. ¿Cuánto demora el reembolso?', v_now - interval '3 hours', v_now - interval '3 hours');
+        VALUES (v_tenant_a, v_conv_a1, v_acc_a_wa, 'WHATSAPP', 'INBOUND', 'CONTACT', v_contact_a1, 'Hola, en mi factura me cobraron dos veces el plan. ¿Cuánto demora la devolución?', v_now - interval '3 hours', v_now - interval '3 hours');
 
         INSERT INTO conversation.messages (tenant_id, conversation_id, channel_account_id, channel_type, direction, sender_type, sender_ai_agent_id, ai_interaction_id, body_text, sent_at, created_at)
-        VALUES (v_tenant_a, v_conv_a1, v_acc_a_wa, 'WHATSAPP', 'OUTBOUND', 'AI_AGENT', v_ai_agent_a, v_ai_int_a1, 'De acuerdo con nuestra Política Oficial de Reembolsos, el abono por cobro duplicado en tarjeta se realiza en un máximo de 5 días hábiles tras validar el comprobante.', v_now - interval '2 hours 59 minutes', v_now - interval '2 hours 59 minutes');
+        VALUES (v_tenant_a, v_conv_a1, v_acc_a_wa, 'WHATSAPP', 'OUTBOUND', 'AI_AGENT', v_ai_agent_a, v_ai_int_a1, 'De acuerdo con nuestra Política Oficial de Devoluciones, el cobro duplicado en la factura se devuelve como saldo a favor en un máximo de 5 días hábiles tras validar el soporte.', v_now - interval '2 hours 59 minutes', v_now - interval '2 hours 59 minutes');
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM conversation.messages WHERE tenant_id = v_tenant_a AND conversation_id = v_conv_a2) THEN
         INSERT INTO conversation.messages (tenant_id, conversation_id, channel_account_id, channel_type, direction, sender_type, sender_contact_id, body_text, sent_at, created_at)
-        VALUES (v_tenant_a, v_conv_a2, v_acc_a_web, 'WEB_CHAT', 'INBOUND', 'CONTACT', v_contact_a2, 'No puedo activar mi token digital porque falla la biometría.', v_now - interval '2 hours', v_now - interval '2 hours');
+        VALUES (v_tenant_a, v_conv_a2, v_acc_a_web, 'WEB_CHAT', 'INBOUND', 'CONTACT', v_contact_a2, 'No tengo internet en la casa desde ayer, ya reinicié el módem y sigue la luz roja.', v_now - interval '2 hours', v_now - interval '2 hours');
 
         INSERT INTO conversation.messages (tenant_id, conversation_id, channel_account_id, channel_type, direction, sender_type, sender_user_id, body_text, sent_at, created_at)
-        VALUES (v_tenant_a, v_conv_a2, v_acc_a_web, 'WEB_CHAT', 'OUTBOUND', 'HUMAN_AGENT', v_u_a_agent, 'Hola Sofía, soy Camila. Ya envié un código OTP alternativo a tu celular para completar la activación del token.', v_now - interval '1 hour 55 minutes', v_now - interval '1 hour 55 minutes');
+        VALUES (v_tenant_a, v_conv_a2, v_acc_a_web, 'WEB_CHAT', 'OUTBOUND', 'HUMAN_AGENT', v_u_a_agent, 'Hola Sofía, soy Camila. Revisé tu servicio y agendé una visita técnica para mañana en la mañana.', v_now - interval '1 hour 55 minutes', v_now - interval '1 hour 55 minutes');
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM conversation.messages WHERE tenant_id = v_tenant_b AND conversation_id = v_conv_b1) THEN
@@ -635,7 +635,7 @@ BEGIN
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO conversation.call_transcripts (tenant_id, id, call_session_id, conversation_id, asr_provider, asr_model_version, full_text, avg_confidence)
-    VALUES (v_tenant_a, v_tr_a3, v_call_a3, v_conv_a3, 'GOOGLE_STT', 'chirp-2', 'Cliente: Aparece un cargo no reconocido en mi tarjeta corporativa, necesito bloqueo inmediato y radicar reclamo.', 0.9620)
+    VALUES (v_tenant_a, v_tr_a3, v_call_a3, v_conv_a3, 'GOOGLE_STT', 'chirp-2', 'Cliente: Aparece un cargo de larga distancia internacional que no reconozco en mi factura, necesito que lo suspendan y radicar reclamo.', 0.9620)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     -- ========================================================================
@@ -643,8 +643,8 @@ BEGIN
     -- ========================================================================
     INSERT INTO cases.case_categories (tenant_id, id, code, name, pqrs_type, responsible_process, default_priority, default_owner_team_id, requires_human_review)
     VALUES
-        (v_tenant_a, v_ccat_a_claim, 'CAT_FRAUDE_TARJETA', 'Reclamo por Transacción No Reconocida', 'CLAIM',    'Prevención de Fraude', 'HIGH',   v_team_a_pqrs, true),
-        (v_tenant_a, v_ccat_a_pet,   'CAT_CERT_SALDO',     'Petición de Certificado Tributario',    'PETITION', 'Operaciones Clientes', 'MEDIUM', v_team_a_support, false)
+        (v_tenant_a, v_ccat_a_claim, 'CAT_CARGO_FACTURA', 'Reclamo por Cargo No Reconocido en la Factura', 'CLAIM',    'Facturación y Cartera', 'HIGH',   v_team_a_pqrs, true),
+        (v_tenant_a, v_ccat_a_pet,   'CAT_CERT_SERVICIOS', 'Petición de Certificado de Servicios',    'PETITION', 'Operaciones Clientes', 'MEDIUM', v_team_a_support, false)
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO cases.sla_policies (tenant_id, id, name, jurisdiction, pqrs_type, category_id, first_response_minutes, resolution_minutes, legal_reference)
@@ -661,9 +661,9 @@ BEGIN
         ) VALUES (
             v_tenant_a, v_case_a1, '', v_contact_a3, v_conv_a3, 'CLAIM',
             v_ccat_a_claim, v_sla_a_co, 'HIGH', 'IN_PROGRESS',
-            'Cargo no reconocido en tarjeta corporativa',
-            'El titular reporta cargo internacional no autorizado y solicita bloqueo y reversión.',
-            'CARD_NOT_PRESENT_FRAUD', 'CORP_VISA_GOLD', 'Prevención de Fraude', 'CO',
+            'Cargo no reconocido en la factura móvil',
+            'El titular reporta un cargo de larga distancia internacional no autorizado y solicita suspender el cobro y ajustarlo.',
+            'UNRECOGNIZED_INTL_CALLS', 'MOVIL_POSPAGO', 'Facturación y Cartera', 'CO',
             v_team_a_pqrs, v_u_a_agent, v_u_a_agent
         );
     END IF;
@@ -677,8 +677,8 @@ BEGIN
         ) VALUES (
             v_tenant_a, v_case_a2, '', v_contact_a1, v_conv_a1, 'PETITION',
             v_ccat_a_pet, 'MEDIUM', 'OPEN',
-            'Solicitud de certificado de retención anual',
-            'Cliente solicita envío de certificado tributario por correo verificado.',
+            'Solicitud de certificado de servicios contratados',
+            'Cliente solicita envío del certificado de servicios por correo verificado.',
             'Operaciones Clientes', 'CO', v_team_a_support, v_u_a_agent, v_u_a_agent
         );
     END IF;
@@ -689,9 +689,9 @@ BEGIN
         process_area, priority, is_blocking_closure, status, assigned_coordinator_id, assigned_team_id, created_by_user_id
     ) VALUES (
         v_tenant_a, v_wi_a1_blocking, 'PQRS_CASE', v_conv_a3, v_case_a1,
-        'Confirmar bloqueo definitivo de plástico y contracargo',
-        'Requiere confirmación de Prevención de Fraude antes de cerrar la interacción.',
-        'Prevención de Fraude', 'CRITICAL', true, 'IN_PROGRESS', v_u_a_supervisor, v_team_a_pqrs, v_u_a_agent
+        'Confirmar ajuste del cargo y bloqueo de larga distancia internacional',
+        'Requiere confirmación de Facturación y Cartera antes de cerrar la interacción.',
+        'Facturación y Cartera', 'CRITICAL', true, 'IN_PROGRESS', v_u_a_supervisor, v_team_a_pqrs, v_u_a_agent
     )
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
@@ -718,7 +718,7 @@ BEGIN
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     INSERT INTO qa.qa_evaluations (tenant_id, id, conversation_id, scorecard_version_id, evaluated_subject_type, evaluated_user_id, evaluator_type, evaluation_status, total_score, passed, summary_notes)
-    VALUES (v_tenant_a, v_qaeval_a2, v_conv_a2, v_sc_v1_a, 'HUMAN_AGENT', v_u_a_agent, 'AI_AUTOMATED', 'CALIBRATED', 92.50, true, 'Asesora resolvió en primer contacto con verificación OTP.')
+    VALUES (v_tenant_a, v_qaeval_a2, v_conv_a2, v_sc_v1_a, 'HUMAN_AGENT', v_u_a_agent, 'AI_AUTOMATED', 'CALIBRATED', 92.50, true, 'Asesora resolvió en primer contacto y agendó la visita técnica.')
     ON CONFLICT (tenant_id, id) DO NOTHING;
 
     IF NOT EXISTS (SELECT 1 FROM qa.qa_calibrations WHERE tenant_id = v_tenant_a AND evaluation_id = v_qaeval_a2) THEN
@@ -728,10 +728,10 @@ BEGIN
 
     IF NOT EXISTS (SELECT 1 FROM qa.sentiment_events WHERE tenant_id = v_tenant_a AND conversation_id = v_conv_a3) THEN
         INSERT INTO qa.sentiment_events (tenant_id, conversation_id, modality, sentiment_label, sentiment_score, frustration_score, urgency_score, escalation_risk_score, model_version, evidence_excerpt)
-        VALUES (v_tenant_a, v_conv_a3, 'VOICE_TONE', 'NEGATIVE', -0.7400, 0.8200, 0.9100, 0.8600, 'sentiment-es-v3', 'cargo no reconocido, necesito bloqueo inmediato');
+        VALUES (v_tenant_a, v_conv_a3, 'VOICE_TONE', 'NEGATIVE', -0.7400, 0.8200, 0.9100, 0.8600, 'sentiment-es-v3', 'cargo no reconocido, necesito que lo suspendan');
 
         INSERT INTO qa.alerts (tenant_id, alert_type, severity, status, conversation_id, case_id, queue_id, assigned_supervisor_id, title, reason_summary)
-        VALUES (v_tenant_a, 'SENTIMENT_ESCALATION', 'HIGH', 'OPEN', v_conv_a3, v_case_a1, v_queue_a_pqrs, v_u_a_supervisor, 'Alto riesgo de escalamiento en reclamo por fraude', 'Frustración 0.82 y urgencia 0.91 detectadas en llamada activa.');
+        VALUES (v_tenant_a, 'SENTIMENT_ESCALATION', 'HIGH', 'OPEN', v_conv_a3, v_case_a1, v_queue_a_pqrs, v_u_a_supervisor, 'Alto riesgo de escalamiento en reclamo por facturación', 'Frustración 0.82 y urgencia 0.91 detectadas en llamada activa.');
     END IF;
 
     -- ========================================================================
@@ -803,8 +803,8 @@ BEGIN
 
     INSERT INTO audit.legal_holds (tenant_id, id, hold_code, scope_type, target_resource_id, data_category, legal_matter_ref, reason, placed_by_user_id, is_active)
     VALUES (
-        v_tenant_a, v_lh_a1, 'LH-2026-FRAUDE-001', 'PQRS_CASE', v_case_a1::text, 'MESSAGES',
-        'EXP-SFC-2026-8891', 'Preservación obligatoria de evidencia por reclamo de fraude en curso',
+        v_tenant_a, v_lh_a1, 'LH-2026-FACTURA-001', 'PQRS_CASE', v_case_a1::text, 'MESSAGES',
+        'EXP-SINT-2026-8891', 'Preservación obligatoria de evidencia por reclamo de facturación en curso',
         v_u_a_admin, true
     )
     ON CONFLICT (tenant_id, id) DO NOTHING;
@@ -812,7 +812,7 @@ BEGIN
     -- Fase 2: el seed ya no escribe eventos en la Outbox. Los eventos nacen de acciones reales
     -- (API) y los publica el worker; un evento sembrado quedaría como pendiente sin origen real.
 
-    RAISE NOTICE 'Set de pruebas multi-tenant cargado correctamente (Acme Financial CO + NovaHealth MX).';
+    RAISE NOTICE 'Set de pruebas multi-tenant cargado correctamente (Acme Telecomunicaciones + NovaHealth MX).';
 END
 $$;
 

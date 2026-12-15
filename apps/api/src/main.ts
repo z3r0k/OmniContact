@@ -15,6 +15,7 @@ import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { apiDocsEnabled, httpCors, JSON_BODY_LIMIT, parseTrustProxy } from './common/http-edge';
 import { CorrelationInterceptor } from './common/interceptors/correlation.interceptor';
 import { DatabaseService } from './database/database.service';
+import { ClusterIoAdapter, realtimeAdapterKind } from './realtime/cluster-adapter';
 
 
 export async function createConfiguredApp() {
@@ -43,6 +44,9 @@ export async function createConfiguredApp() {
 
   // Después del correlation ID, para que un cuerpo rechazado también lo lleve
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
+
+  // F13-11: eventos de tiempo real compartidos entre instancias (PostgreSQL LISTEN/NOTIFY)
+  if (realtimeAdapterKind() === 'postgres') app.useWebSocketAdapter(new ClusterIoAdapter(app));
 
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(new CorrelationInterceptor());

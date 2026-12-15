@@ -198,7 +198,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
   async recheckSessions(): Promise<number> {
     if (!this.server) return 0;
     let closed = 0;
-    const sockets = await this.server.fetchSockets();
+    // F13-11: cada instancia revisa solo sus conexiones (con el adaptador, fetchSockets() traería las de todas)
+    const sockets = await this.server.local.fetchSockets();
     for (const s of sockets) {
       const p = s.data.principal as SocketPrincipal | undefined;
       if (!p) {

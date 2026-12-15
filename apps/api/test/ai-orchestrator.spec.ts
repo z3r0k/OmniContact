@@ -108,7 +108,7 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
     tokens.approver = confirm.body.accessToken;
 
     const agents = await api(tokens.acmeAdmin).get('/api/v1/ai/agents');
-    ids.webAgent = (agents.body.agents as Array<{ id: string; code: string }>).find((a) => a.code === 'AIA_WEB_TAR')!.id;
+    ids.webAgent = (agents.body.agents as Array<{ id: string; code: string }>).find((a) => a.code === 'AIA_WEB_MOV')!.id;
     // Conversación de chat web creada por el pipeline real (cuenta sandbox genérica + simulación autorizada)
     const webAcc = await createGenericSandboxAccount(app, tokens.acmeAdmin, {
       channelType: 'WEB_CHAT', secretEnv: 'WEBHOOK_SECRET__TEST_AI_WEB', secret: 'secreto-sintetico-ia-web-solo-pruebas-0123456789', label: 'ai-web',
@@ -141,7 +141,7 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
     expect(seed.every((p) => p.approval_status === 'DEMO_NOT_CONTRACTED' && !p.is_approved && !p.no_training_contract)).toBe(true);
     expect(JSON.stringify(prov.body)).not.toMatch(/sm:\/\/|vertex-sa/); // solo el esquema de la referencia, nunca la ruta
 
-    const r = await answer(tokens.acmeSup, { queryText: '¿Cuánto demora el reembolso por cobro duplicado en tarjeta?', attemptAutoSend: true });
+    const r = await answer(tokens.acmeSup, { queryText: '¿Cuánto demora la devolución por cobro duplicado en la factura?', attemptAutoSend: true });
     expect(r.status).toBe(201);
     const i = r.body.interaction;
     expect(i.engine_mode).toBe('EXTRACTIVE_RULES');
@@ -362,13 +362,13 @@ describe('Fase 7 — orquestador IA, guardrails, versionado y evaluación', () =
         `SELECT document_title, lexical_rank FROM knowledge.search_chunks_hybrid($1, $2, array_fill(0::real, array[1536])::vector,
            'DEV_DETERMINISTIC_1536_V0', $3::text[], NULL, 'WEB_CHAT', 5) WHERE lexical_rank > 0`, [tenant, q, roles])).rows);
     const acme = '11111111-1111-1111-1111-111111111111';
-    const hits = await run(acme, 'Me cobraron dos veces lo mismo, ¿cuándo me devuelven el reembolso?', ['AI_BOT']);
+    const hits = await run(acme, 'Me cobraron dos veces lo mismo en la factura, ¿cuándo me devuelven la plata?', ['AI_BOT']);
     expect(hits.length).toBeGreaterThan(0);
-    expect(hits[0].document_title).toMatch(/Reembolsos/);
-    expect(await run(acme, 'Me cobraron dos veces lo mismo, ¿cuándo me devuelven el reembolso?', ['ROL_SIN_ACCESO'])).toHaveLength(0);
+    expect(hits[0].document_title).toMatch(/Devoluciones|devolución/); // Acme es telecomunicaciones desde §23
+    expect(await run(acme, 'Me cobraron dos veces lo mismo en la factura, ¿cuándo me devuelven la plata?', ['ROL_SIN_ACCESO'])).toHaveLength(0);
     expect(await run(acme, '¿y de la que?', ['AI_BOT'])).toHaveLength(0); // solo palabras vacías
-    const nova = await run('22222222-2222-2222-2222-222222222222', 'reembolso cobro duplicado tarjeta', ['AI_BOT', 'AGENT']);
-    expect(nova.some((h) => /Reembolsos y Disputas de Tarjeta/.test(h.document_title))).toBe(false);
+    const nova = await run('22222222-2222-2222-2222-222222222222', 'devolución cobro duplicado factura', ['AI_BOT', 'AGENT']);
+    expect(nova.some((h) => /Devoluciones y Reclamos de Facturación|cobro duplicado en la factura/.test(h.document_title))).toBe(false);
   });
 
   it('embeddings (script 32, proveedor SIMULADO local): despliegue EMBEDDING, validación de modelo, reindexación ≤ clasificación del proveedor, pregunta redactada y respaldo', async () => {

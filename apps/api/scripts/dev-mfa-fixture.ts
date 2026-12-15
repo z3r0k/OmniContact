@@ -17,6 +17,16 @@ export const DEV_MFA_ACCOUNTS: Array<{ email: string; tenantSlug: string }> = [
   { email: 'auditor@acmefin.co', tenantSlug: 'acme-fin-co' },
   { email: 'seguridad@novahealth.mx', tenantSlug: 'nova-health-mx' },
   { email: 'auditor@novahealth.mx', tenantSlug: 'nova-health-mx' },
+  // Organizaciones por vertical (database/dev/11_seed_vertical_tenants.sql)
+  { email: 'admin@bancoandino.test', tenantSlug: 'banco-andino-co' },
+  { email: 'seguridad@bancoandino.test', tenantSlug: 'banco-andino-co' },
+  { email: 'auditor@bancoandino.test', tenantSlug: 'banco-andino-co' },
+  { email: 'admin@bancosabana.test', tenantSlug: 'banco-sabana-co' },
+  { email: 'seguridad@bancosabana.test', tenantSlug: 'banco-sabana-co' },
+  { email: 'auditor@bancosabana.test', tenantSlug: 'banco-sabana-co' },
+  { email: 'admin@recaudospacifico.test', tenantSlug: 'recaudos-pacifico-co' },
+  { email: 'seguridad@recaudospacifico.test', tenantSlug: 'recaudos-pacifico-co' },
+  { email: 'auditor@recaudospacifico.test', tenantSlug: 'recaudos-pacifico-co' },
 ];
 
 export function devMfaSecretFor(email: string): string {

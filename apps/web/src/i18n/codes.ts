@@ -208,6 +208,20 @@ export const CODES: Record<string, string> = {
   PASSWORD_RESET: 'Restablecer contraseña',
   PLAN_UPGRADE: 'Cambio de plan',
   APPOINTMENT_RESCHEDULE: 'Cambio de cita',
+  ACCOUNT_SENSITIVE_ACTION: 'Acción sensible en la cuenta',
+  // Telecomunicaciones
+  SERVICE_OUTAGE_REPORT: 'Falla del servicio',
+  TECHNICAL_VISIT_REQUEST: 'Visita técnica',
+  BILLING_INQUIRY: 'Consulta de factura',
+  SIM_REPLACEMENT_REQUEST: 'Reposición de SIM',
+  PLAN_CHANGE_REQUEST: 'Cambio o retiro de plan',
+  PORTABILITY_REQUEST: 'Portabilidad numérica',
+  // Banca (cuentas e inversiones)
+  CDT_INQUIRY: 'Consulta de CDT',
+  // Cobranza
+  DEBT_PAYMENT_AGREEMENT: 'Acuerdo de pago',
+  COLLECTION_DEBT_DISPUTE: 'Disputa de la deuda',
+  COLLECTION_CONTACT_COMPLAINT: 'Queja por contacto de cobranza',
   SIMPLE: 'Simple',
   STANDARD: 'Estándar',
   COMPLEX: 'Compleja',

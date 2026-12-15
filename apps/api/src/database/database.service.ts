@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 import { registerPoolGauges } from '../observability/metrics';
+import { poolTimeouts } from './availability';
 import { guardPool } from './pool-guard';
 import { currentTraceparent } from '../observability/trace-context';
 
@@ -47,6 +48,7 @@ export class DatabaseService implements OnModuleDestroy {
       password: process.env.OMNICONTACT_APP_PASSWORD ?? '',
       max: 20,
       idleTimeoutMillis: 30000,
+      ...poolTimeouts(), // F13-15
     });
 
     // Rol BI solo lectura (default_transaction_read_only=on, NOBYPASSRLS)
@@ -58,6 +60,7 @@ export class DatabaseService implements OnModuleDestroy {
       password: process.env.OMNICONTACT_ANALYTICS_PASSWORD ?? '',
       max: 10,
       idleTimeoutMillis: 30000,
+      ...poolTimeouts(), // F13-15
     });
 
     // Rol auditor solo lectura (default_transaction_read_only=on, NOBYPASSRLS)
@@ -69,6 +72,7 @@ export class DatabaseService implements OnModuleDestroy {
       password: process.env.OMNICONTACT_AUDITOR_PASSWORD ?? '',
       max: 5,
       idleTimeoutMillis: 30000,
+      ...poolTimeouts(), // F13-15
     });
 
     guardPool('app', this.appPool);

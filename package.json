@@ -15,5 +15,13 @@
     "test:api": "npm --workspace=apps/api run test",
     "test:web": "npm --workspace=apps/web run test",
     "test": "npm run test:api && npm run test:web"
+  },
+  "overrides": {
+    "archiver": "7.0.1",
+    "unzipper": "0.12.5",
+    "uuid": "11.1.1",
+    "archiver-utils": {
+      "glob": "15.0.5"
+    }
   }
 }

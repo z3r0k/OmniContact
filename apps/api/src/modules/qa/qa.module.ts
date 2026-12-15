@@ -32,6 +32,7 @@ import {
   scoreResults,
 } from '../../qa/evaluator';
 import { loadEvidence, loadScorecardVersion, persistEvaluation } from '../../qa/evidence';
+import { isOperationalConversation } from '../../common/data-origin';
 
 const reason = z.string().trim().min(10, 'El motivo debe tener al menos 10 caracteres').max(500);
 const uuid = z.string().uuid();
@@ -624,6 +625,7 @@ export class QaService {
              LEFT JOIN qa.qa_program_settings s ON s.tenant_id = cv.tenant_id
              LEFT JOIN qa.qa_interaction_coverage cov ON cov.tenant_id = cv.tenant_id AND cov.conversation_id = cv.id
             WHERE cv.status = ANY (COALESCE(s.eligible_statuses, '{RESOLVED,CLOSED,ABANDONED}'::conversation.conversation_status[]))
+              AND ${isOperationalConversation('cv')}
               AND COALESCE(cv.closed_at, cv.resolved_at, cv.last_message_at, cv.started_at) >= ${since})
          SELECT count(*)::int AS finished,
                 count(*) FILTER (WHERE conversation_id IS NULL OR auto_status = 'PENDING')::int AS not_yet_processed,
