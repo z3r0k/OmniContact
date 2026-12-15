@@ -3,3 +3,9 @@
 47fc8080f2c5074f91e37d91292f81c68e6f6aee:apps/api/test/password-lifecycle.spec.ts:generic-api-key:68
 # Contraseña sintética en una prueba de la interfaz.
 47fc8080f2c5074f91e37d91292f81c68e6f6aee:apps/web/src/test/password-flows.test.tsx:generic-api-key:121
+# Falsos positivos revisados (2026-12-15).
+# Contraseña incorrecta a propósito en la prueba del límite de intentos compartido (M26-004).
+9d1394ce2eb438d72538c1496db709a2f98a74dd:apps/api/test/rate-limit-shared.spec.ts:generic-api-key:36
+9d1394ce2eb438d72538c1496db709a2f98a74dd:apps/api/test/rate-limit-shared.spec.ts:generic-api-key:52
+# Referencia a un gestor de secretos (sin valor) en la semilla sintética de Recaudos del Pacífico.
+9d1394ce2eb438d72538c1496db709a2f98a74dd:database/dev/11_seed_vertical_tenants.sql:generic-api-key:3712
